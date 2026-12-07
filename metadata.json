@@ -1,0 +1,6 @@
+{
+  "name": "MONOPOLI : DRAMA KELUARGA",
+  "description": "Game papan multiplayer lokal bertema drama rumah tangga Indonesia dengan perangkap jalan kocak dan efek suara sintetis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

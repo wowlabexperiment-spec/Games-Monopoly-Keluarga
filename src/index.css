@@ -1,0 +1,166 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Fredoka', system-ui, sans-serif;
+    --font-body: 'Plus Jakarta Sans', system-ui, sans-serif;
+  }
+
+  body {
+    font-family: var(--font-body);
+    background-color: #fff8eb;
+    color: #2b2118;
+    margin: 0;
+    padding: 0;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+/* 4-frame horizontal sprite sheet animation using CSS steps(4) */
+@keyframes sprite-steps-4 {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-100%);
+  }
+}
+
+.animate-sprite-walk {
+  animation: sprite-steps-4 0.44s steps(4, end) infinite;
+}
+
+.animate-sprite-trap {
+  animation: sprite-steps-4 0.72s steps(4, end) infinite;
+}
+
+/* Screen shake for Petasan Kaget */
+@keyframes screen-shake {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); }
+  15% { transform: translate(-8px, 5px) rotate(-1deg); }
+  30% { transform: translate(8px, -6px) rotate(1deg); }
+  45% { transform: translate(-7px, -4px) rotate(-0.8deg); }
+  60% { transform: translate(7px, 4px) rotate(0.8deg); }
+  75% { transform: translate(-4px, 3px) rotate(-0.4deg); }
+  90% { transform: translate(4px, -2px) rotate(0.4deg); }
+}
+
+.animate-screen-shake {
+  animation: screen-shake 0.55s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+/* Floating money delta */
+@keyframes float-up-fade {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.85);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.06);
+  }
+  80% {
+    opacity: 1;
+    transform: translateY(-28px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-42px) scale(0.95);
+  }
+}
+
+.animate-float-delta {
+  animation: float-up-fade 1.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Dice tumble */
+@keyframes dice-tumble {
+  0% { transform: rotate(0deg) scale(1); }
+  25% { transform: rotate(-18deg) scale(1.12); }
+  50% { transform: rotate(22deg) scale(0.94); }
+  75% { transform: rotate(-12deg) scale(1.08); }
+  100% { transform: rotate(0deg) scale(1); }
+}
+
+.animate-dice-tumble {
+  animation: dice-tumble 0.36s ease-in-out infinite;
+}
+
+/* Confetti fall */
+@keyframes confetti-fall {
+  0% {
+    transform: translateY(-10vh) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(105vh) rotate(540deg);
+    opacity: 0.7;
+  }
+}
+
+.animate-confetti {
+  animation: confetti-fall linear infinite;
+}
+
+/* Cartoon button & card helpers */
+.cartoon-box {
+  border: 2.5px solid #2b2118;
+  box-shadow: 0 4px 0 #2b2118;
+}
+
+.cartoon-box-sm {
+  border: 2px solid #2b2118;
+  box-shadow: 0 2.5px 0 #2b2118;
+}
+
+.cartoon-btn {
+  border: 2.5px solid #2b2118;
+  box-shadow: 0 4px 0 #2b2118;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cartoon-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 5px 0 #2b2118;
+}
+
+.cartoon-btn:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #2b2118;
+}
+
+/* Flying throwable prop parabolic arc */
+@keyframes prop-arc-flight {
+  0% {
+    transform: translate(0px, 0px) scale(0.75) rotate(0deg);
+    opacity: 0.95;
+  }
+  50% {
+    transform: translate(calc(var(--throw-dx) * 0.5), calc(var(--throw-dy) * 0.5 - 85px)) scale(1.35) rotate(220deg);
+    opacity: 1;
+  }
+  92% {
+    transform: translate(var(--throw-dx), var(--throw-dy)) scale(1.1) rotate(420deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(var(--throw-dx), var(--throw-dy)) scale(0.35) rotate(460deg);
+    opacity: 0;
+  }
+}
+
+@keyframes pawn-hit-wobble {
+  0%, 100% { transform: scale(1) rotate(0deg); }
+  20% { transform: scale(1.25) rotate(-15deg); }
+  45% { transform: scale(0.92) rotate(15deg); }
+  70% { transform: scale(1.12) rotate(-8deg); }
+}
+
+.animate-pawn-hit {
+  animation: pawn-hit-wobble 0.45s ease-out;
+}
+
