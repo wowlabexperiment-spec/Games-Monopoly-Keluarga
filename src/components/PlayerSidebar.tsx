@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { BOARD_TILES, CHARACTER_LIST } from '../data/gameData';
 import {
   ChatMessage,
-  GameLogEntry,
   Player,
   PropertyState,
 } from '../types/game';
@@ -12,7 +11,7 @@ import { LiveChatPanel } from './LiveChatPanel';
 import {
   ShieldAlert,
   Banknote,
-  ScrollText,
+  BookOpen,
   Star,
   Skull,
   Send,
@@ -23,7 +22,6 @@ interface PlayerSidebarProps {
   players: Player[];
   currentPlayerIndex: number;
   properties: Record<number, PropertyState>;
-  logs: GameLogEntry[];
   chatMessages: ChatMessage[];
   isOnlineMode: boolean;
   localPlayerId: number | null;
@@ -32,13 +30,12 @@ interface PlayerSidebarProps {
   onSendChat: (senderId: number, text: string) => void;
 }
 
-type SidebarTab = 'players' | 'logs';
+type SidebarTab = 'players' | 'guide';
 
 export const PlayerSidebar: React.FC<PlayerSidebarProps> = ({
   players,
   currentPlayerIndex,
   properties,
-  logs,
   chatMessages,
   isOnlineMode,
   localPlayerId,
@@ -111,15 +108,15 @@ export const PlayerSidebar: React.FC<PlayerSidebarProps> = ({
 
           <button
             type="button"
-            onClick={() => setSidebarTab('logs')}
+            onClick={() => setSidebarTab('guide')}
             className={`py-1.5 px-2 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer ${
-              sidebarTab === 'logs'
+              sidebarTab === 'guide'
                 ? 'bg-sky-600 text-white shadow-sm border border-[#2B2118]'
                 : 'text-[#5C4B3B] hover:bg-white/60'
             }`}
           >
-            <ScrollText className="w-3.5 h-3.5" />
-            <span>Log Kejadian</span>
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>Cara Main</span>
           </button>
         </div>
 
@@ -227,35 +224,79 @@ export const PlayerSidebar: React.FC<PlayerSidebarProps> = ({
             </>
           )}
 
-          {sidebarTab === 'logs' && (
-            <div className="space-y-1.5">
-              {logs.length === 0 ? (
-                <div className="text-xs text-[#7A6652] py-4 text-center">
-                  Permainan baru dimulai!
+          {sidebarTab === 'guide' && (
+            <div className="space-y-2 text-xs leading-relaxed text-[#3E3125]">
+              <div className="rounded-xl p-2.5 bg-amber-50 border border-amber-200">
+                <div className="font-display font-bold text-[#2B2118] mb-0.5">
+                  🎯 Tujuan Utama
                 </div>
-              ) : (
-                logs.map((entry) => (
-                  <div
-                    key={entry.id}
-                    className={`text-xs leading-snug px-2.5 py-1.5 rounded-lg border ${
-                      entry.tone === 'good'
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
-                        : entry.tone === 'bad'
-                        ? 'bg-rose-50 border-rose-200 text-rose-950'
-                        : entry.tone === 'trap'
-                        ? 'bg-amber-50 border-amber-300 text-amber-950'
-                        : entry.tone === 'win'
-                        ? 'bg-yellow-100 border-yellow-400 text-yellow-950 font-bold'
-                        : 'bg-[#FFFDF8] border-[#EFE2CC] text-[#3E3125]'
-                    }`}
-                  >
-                    <span className="font-extrabold text-[10px] opacity-65 mr-1.5 tabular-nums">
-                      G{entry.turn}
-                    </span>
-                    <span>{entry.message}</span>
-                  </div>
-                ))
-              )}
+                <p>
+                  Kumpulkan aset keluarga sebanyak-banyaknya dan jadilah pemain terakhir yang bertahan tanpa bangkrut!
+                </p>
+              </div>
+
+              <div className="rounded-xl p-2.5 bg-sky-50 border border-sky-200">
+                <div className="font-display font-bold text-[#2B2118] mb-0.5">
+                  🎲 Giliran &amp; Dadu
+                </div>
+                <p>
+                  Tekan <strong>Kocok Dadu</strong> saat giliranmu tiba. Jika keluar{' '}
+                  <strong>dadu kembar</strong>, kamu dapat bonus jalan lagi (3x kembar berturut-turut otomatis masuk{' '}
+                  <em>Kamar Mandi / Cuci Piring</em>). Lewat <strong>START</strong> dapat gaji{' '}
+                  <strong>+Rp 200.000</strong>.
+                </p>
+              </div>
+
+              <div className="rounded-xl p-2.5 bg-emerald-50 border border-emerald-200">
+                <div className="font-display font-bold text-[#2B2118] mb-0.5">
+                  🏠 Beli &amp; Upgrade Aset
+                </div>
+                <p>
+                  Berhenti di petak kosong untuk membelinya. Jika berhenti di aset milikmu sendiri, lakukan{' '}
+                  <strong>Upgrade</strong> (hingga Level 3) agar biaya sewa lawan naik berlipat ganda!
+                </p>
+              </div>
+
+              <div className="rounded-xl p-2.5 bg-rose-50 border border-rose-200">
+                <div className="font-display font-bold text-[#2B2118] mb-1">
+                  💣 Perangkap Jalan
+                </div>
+                <p className="mb-1.5">
+                  Beli item perangkap di <strong>Toko Kelontong</strong> (atau dapatkan dari kartu) lalu pasang di petak jalan kosong untuk menjebak lawan:
+                </p>
+                <ul className="space-y-1 pl-3.5 list-disc text-[11px]">
+                  <li>
+                    <em>Lem Lengket:</em> Lawan kehilangan 1 giliran.
+                  </li>
+                  <li>
+                    <em>Kotoran:</em> Lawan bayar denda cuci sepatu <strong>Rp 50.000</strong> langsung ke kamu.
+                  </li>
+                  <li>
+                    <em>Petasan Kaget:</em> Meledak dan mendorong lawan mundur <strong>3 petak</strong>.
+                  </li>
+                  <li>
+                    <em>Omelan Tetangga:</em> Lawan tidak bisa beli aset atau tagih sewa selama 1 putaran.
+                  </li>
+                </ul>
+              </div>
+
+              <div className="rounded-xl p-2.5 bg-orange-50 border border-orange-200">
+                <div className="font-display font-bold text-[#2B2118] mb-0.5">
+                  🩴 Lempar Properti (Bebas Kapan Saja!)
+                </div>
+                <p>
+                  Tombol <strong>Lempar</strong> selalu aktif sepanjang permainan tanpa harus menunggu giliran! Pilih target pemain lain dan lempar sendal jepit, bantal, atau kacang untuk bikin heboh.
+                </p>
+              </div>
+
+              <div className="rounded-xl p-2.5 bg-purple-50 border border-purple-200">
+                <div className="font-display font-bold text-[#2B2118] mb-0.5">
+                  🎭 Kartu Drama &amp; Rezeki
+                </div>
+                <p>
+                  Berhenti di petak kejutan untuk menarik kartu acak yang bisa memberi bonus THR atau drama tak terduga.
+                </p>
+              </div>
             </div>
           )}
         </div>

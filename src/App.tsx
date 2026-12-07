@@ -2384,7 +2384,6 @@ export default function App() {
               players={players}
               currentPlayerIndex={currentPlayerIndex}
               properties={properties}
-              logs={logs}
               chatMessages={chatMessages}
               isOnlineMode={isOnlineMode}
               localPlayerId={onlineState.localPlayerId}
