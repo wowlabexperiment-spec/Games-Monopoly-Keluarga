@@ -160,22 +160,18 @@
   box-shadow: 0 1px 0 #2b2118;
 }
 
-/* Flying throwable prop parabolic arc */
-@keyframes prop-arc-flight {
+/* Flying throwable prop straight direct trajectory without spin */
+@keyframes prop-straight-flight {
   0% {
-    transform: translate(0px, 0px) scale(0.75) rotate(0deg);
+    transform: translate(0px, 0px) scale(0.9) rotate(0deg);
     opacity: 0.95;
   }
-  50% {
-    transform: translate(calc(var(--throw-dx) * 0.5), calc(var(--throw-dy) * 0.5 - 85px)) scale(1.35) rotate(220deg);
-    opacity: 1;
-  }
-  92% {
-    transform: translate(var(--throw-dx), var(--throw-dy)) scale(1.1) rotate(420deg);
+  88% {
+    transform: translate(var(--throw-dx), var(--throw-dy)) scale(1.05) rotate(0deg);
     opacity: 1;
   }
   100% {
-    transform: translate(var(--throw-dx), var(--throw-dy)) scale(0.35) rotate(460deg);
+    transform: translate(var(--throw-dx), var(--throw-dy)) scale(0.7) rotate(0deg);
     opacity: 0;
   }
 }

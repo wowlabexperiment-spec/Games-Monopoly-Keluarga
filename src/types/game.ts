@@ -18,6 +18,7 @@ export interface TileDefinition {
   id: number;
   name: string;
   shortName: string;
+  icon: string;
   kind: TileKind;
   colorGroup?: string;
   colorHex?: string;

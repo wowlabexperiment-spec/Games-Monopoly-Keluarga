@@ -173,11 +173,11 @@ export const ThrowPropsOverlay: React.FC<{
                 top: `${item.startY}px`,
                 '--throw-dx': `${dx}px`,
                 '--throw-dy': `${dy}px`,
-                animation: 'prop-arc-flight 560ms cubic-bezier(0.22, 1, 0.36, 1) forwards',
+                animation: 'prop-straight-flight 900ms ease-out forwards',
               } as React.CSSProperties
             }
           >
-            <div className="w-12 h-12 sm:w-14 sm:h-14 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center sticker-outline-lg">
+            <div className="w-7 h-7 sm:w-9 sm:h-9 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center sticker-outline">
               <PropCartoonIcon prop={item.prop} className="w-full h-full" />
             </div>
           </div>

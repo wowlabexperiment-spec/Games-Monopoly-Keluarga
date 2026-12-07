@@ -487,11 +487,11 @@ export default function App() {
           ...prev,
           [toPlayerId]: propMeta.reaction,
         }));
-      }, 430);
+      }, 850);
 
       setTimeout(() => {
         setFlyingThrows((prev) => prev.filter((item) => item.id !== id));
-      }, 540);
+      }, 920);
 
       setTimeout(() => {
         setHitReactions((prev) => {
@@ -499,7 +499,7 @@ export default function App() {
           delete copy[toPlayerId];
           return copy;
         });
-      }, 1750);
+      }, 2150);
     },
     []
   );
@@ -1577,7 +1577,7 @@ export default function App() {
           `${fromPlayer.name} melempar ${propMeta.name} ke ${toPlayer.name}! (${propMeta.reaction})`,
           prop === 'bantal' || prop === 'kacang' ? 'good' : 'trap'
         );
-      }, 430);
+      }, 850);
     },
     [addLog, animateThrowPropVisual, broadcastPacket]
   );
