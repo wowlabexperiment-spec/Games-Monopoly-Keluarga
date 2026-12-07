@@ -629,10 +629,9 @@ export default function App() {
         },
       ]);
       setPhase('PLAYING');
-      emitSfx('coin');
       soundEngine.startBgm();
     },
-    [emitSfx]
+    []
   );
 
   const handleStartLocalGame = (

@@ -3,6 +3,7 @@ import { CHARACTER_LIST, COLOR_PALETTE } from '../data/gameData';
 import { CharacterId } from '../types/game';
 import { formatRupiah } from '../utils/format';
 import { OnlineLobbyMember, PlayMode } from '../utils/multiplayer';
+import { soundEngine } from '../utils/sound';
 import { SpriteAnimator } from './SpriteAnimator';
 import {
   Play,
@@ -19,6 +20,7 @@ import {
   Loader2,
   XCircle,
   Maximize2,
+  Volume2,
 } from 'lucide-react';
 
 export interface PlayerSetupConfig {
@@ -115,6 +117,14 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     colorName: COLOR_PALETTE[1].name,
   });
   const [copied, setCopied] = useState<boolean>(false);
+  const [audioTested, setAudioTested] = useState<boolean>(() =>
+    soundEngine.isUnlocked()
+  );
+
+  const handleTestSound = async () => {
+    await soundEngine.unlockAndConfirm();
+    setAudioTested(true);
+  };
 
   const updatePlayer = (index: number, partial: Partial<PlayerSetupConfig>) => {
     setSetups((prev) =>
@@ -132,6 +142,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
   const handleStartLocal = (e: React.FormEvent) => {
     e.preventDefault();
+    void soundEngine.unlockAndConfirm();
     const activeSetups = setups.slice(0, playerCount).map((p, i) => ({
       ...p,
       name: p.name.trim() || `Pemain ${i + 1}`,
@@ -191,6 +202,23 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <p className="mt-2 text-sm sm:text-base text-[#5C4B3B] max-w-2xl mx-auto">
             Kuasai aset kebutuhan rumah tangga, pasang perangkap jalan, dan main bareng di satu layar atau dari HP masing-masing!
           </p>
+
+          <div className="mt-3 flex justify-center">
+            <button
+              type="button"
+              onClick={() => void handleTestSound()}
+              className={`cartoon-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer ${
+                audioTested
+                  ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-900'
+                  : 'bg-amber-200 hover:bg-amber-300 text-[#2B2118]'
+              }`}
+            >
+              <Volume2 className="w-4 h-4 shrink-0" />
+              <span>
+                {audioTested ? 'Suara Aktif ✓ (Uji Lagi)' : 'Uji / Aktifkan Suara'}
+              </span>
+            </button>
+          </div>
         </div>
 
         {/* Mode Switcher */}
@@ -649,15 +677,16 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       <button
                         type="button"
                         disabled={onlineState.status === 'connecting'}
-                        onClick={() =>
+                        onClick={() => {
+                          void soundEngine.unlockAndConfirm();
                           onCreateOnlineRoom(
                             {
                               ...onlineProfile,
                               name: onlineProfile.name.trim() || 'Host',
                             },
                             startingMoney
-                          )
-                        }
+                          );
+                        }}
                         className="cartoon-btn w-full py-3 px-5 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:bg-slate-300 text-white font-display text-base font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
                       >
                         {onlineState.status === 'connecting' ? (
@@ -701,12 +730,13 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                           joinCode.trim().length < 5 ||
                           onlineState.status === 'connecting'
                         }
-                        onClick={() =>
+                        onClick={() => {
+                          void soundEngine.unlockAndConfirm();
                           onJoinOnlineRoom(joinCode.trim().toUpperCase(), {
                             ...onlineProfile,
                             name: onlineProfile.name.trim() || 'Pemain',
-                          })
-                        }
+                          });
+                        }}
                         className="cartoon-btn w-full py-3 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 text-white font-display text-base font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
                       >
                         {onlineState.status === 'connecting' ? (
@@ -819,7 +849,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       <button
                         type="button"
                         disabled={onlineState.members.length < 2}
-                        onClick={onStartOnlineGame}
+                        onClick={() => {
+                          void soundEngine.unlockAndConfirm();
+                          onStartOnlineGame();
+                        }}
                         className="cartoon-btn flex-1 py-3 px-5 rounded-xl bg-orange-500 hover:bg-orange-600 disabled:bg-slate-300 disabled:text-slate-500 text-white font-display text-base font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
                       >
                         <Play className="w-5 h-5 fill-current" />
