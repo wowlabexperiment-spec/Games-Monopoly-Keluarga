@@ -370,6 +370,7 @@ export const CardModal: React.FC<CardModalProps> = ({
                         aspectRatio={tType === 'petasan' ? '300 / 396' : '1 / 1'}
                         animate={true}
                         animationType="trap"
+                        sticker="sm"
                         className="h-full"
                       />
                     </div>
@@ -432,6 +433,7 @@ export const CardModal: React.FC<CardModalProps> = ({
               aspectRatio={modal.trapType === 'petasan' ? '300 / 396' : '1 / 1'}
               animate={true}
               animationType="trap"
+              sticker="sm"
               className="h-full"
             />
           </div>

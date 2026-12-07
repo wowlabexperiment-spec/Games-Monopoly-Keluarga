@@ -9,7 +9,6 @@ import {
   Play,
   Users,
   Coins,
-  Sparkles,
   ShieldAlert,
   Wifi,
   Smartphone,
@@ -20,7 +19,6 @@ import {
   Loader2,
   XCircle,
   Maximize2,
-  Volume2,
 } from 'lucide-react';
 
 export interface PlayerSetupConfig {
@@ -117,14 +115,6 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     colorName: COLOR_PALETTE[1].name,
   });
   const [copied, setCopied] = useState<boolean>(false);
-  const [audioTested, setAudioTested] = useState<boolean>(() =>
-    soundEngine.isUnlocked()
-  );
-
-  const handleTestSound = () => {
-    soundEngine.unlockAndConfirm();
-    setAudioTested(true);
-  };
 
   const updatePlayer = (index: number, partial: Partial<PlayerSetupConfig>) => {
     setSetups((prev) =>
@@ -188,11 +178,6 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         )}
         {/* Hero Title Banner */}
         <div className="text-center mb-5 sm:mb-7">
-          <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold tracking-wide text-orange-700 mb-2">
-            <span>1 Perangkat Pass & Play</span>
-            <span aria-hidden="true">·</span>
-            <span>Online Lintas HP (WebRTC PeerJS)</span>
-          </div>
           <h1
             className="text-3xl sm:text-5xl font-bold tracking-tight text-[#2B2118]"
             style={{ textWrap: 'balance' }}
@@ -202,23 +187,6 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <p className="mt-2 text-sm sm:text-base text-[#5C4B3B] max-w-2xl mx-auto">
             Kuasai aset kebutuhan rumah tangga, pasang perangkap jalan, dan main bareng di satu layar atau dari HP masing-masing!
           </p>
-
-          <div className="mt-3 flex justify-center">
-            <button
-              type="button"
-              onClick={handleTestSound}
-              className={`cartoon-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer ${
-                audioTested
-                  ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-900'
-                  : 'bg-amber-200 hover:bg-amber-300 text-[#2B2118]'
-              }`}
-            >
-              <Volume2 className="w-4 h-4 shrink-0" />
-              <span>
-                {audioTested ? 'Suara Aktif ✓ (Tes Lagi)' : 'Aktifkan & Tes Suara'}
-              </span>
-            </button>
-          </div>
         </div>
 
         {/* Mode Switcher */}
@@ -234,7 +202,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               }`}
             >
               <Smartphone className="w-4 h-4 shrink-0" />
-              <span>1 Perangkat (Pass & Play)</span>
+              <span>Offline (Pass &amp; Play)</span>
             </button>
             <button
               type="button"
@@ -460,10 +428,6 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 <span className="inline-flex items-center gap-1.5">
                   <ShieldAlert className="w-4 h-4 text-rose-600" />
                   4 Perangkap Jalan Usil
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-amber-600" />
-                  Efek Suara Kartun Sintetis
                 </span>
               </div>
 

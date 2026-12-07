@@ -2,9 +2,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Peer, { DataConnection } from 'peerjs';
 import {
   ASSETS,
+  BOARD_TILE_COUNT,
   BOARD_TILES,
   CHARACTER_LIST,
   DRAMA_CARDS,
+  JAIL_TILE_ID,
   REZEKI_CARDS,
   TRAP_CATALOG,
   TRAP_TYPES,
@@ -12,6 +14,7 @@ import {
 import {
   ActiveModal,
   CardDefinition,
+  ChatMessage,
   FloatingDelta,
   FlyingThrow,
   GameLogEntry,
@@ -48,6 +51,8 @@ import { CardModal } from './components/CardModal';
 import { VictoryModal } from './components/VictoryModal';
 import { THROW_PROPS, ThrowPropsOverlay } from './components/ThrowPropsLayer';
 import { GameMenuModal, GameMenuTab } from './components/GameMenuModal';
+import { QuickThrowModal } from './components/QuickThrowModal';
+import { LiveChatPanel } from './components/LiveChatPanel';
 import { SpriteAnimator } from './components/SpriteAnimator';
 import {
   Volume2,
@@ -57,11 +62,8 @@ import {
   Maximize2,
   Minimize2,
   Menu,
-  Dices,
   Send,
   ShieldAlert,
-  Lock,
-  KeyRound,
 } from 'lucide-react';
 
 function shuffleArray<T>(items: T[]): T[] {
@@ -146,6 +148,9 @@ export default function App() {
   const [winner, setWinner] = useState<Player | null>(null);
   const [flyingThrows, setFlyingThrows] = useState<FlyingThrow[]>([]);
   const [hitReactions, setHitReactions] = useState<Record<number, string>>({});
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [turnStatusText, setTurnStatusText] = useState<string>('');
+  const [quickThrowOpen, setQuickThrowOpen] = useState<boolean>(false);
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [menuTab, setMenuTab] = useState<GameMenuTab>('players');
   const [isNonLaptop, setIsNonLaptop] = useState<boolean>(detectNonLaptopDevice);
@@ -331,6 +336,8 @@ export default function App() {
       activeModal:
         activeModal && activeModal.type === 'tile_inspect' ? null : activeModal,
       logs,
+      chatMessages,
+      turnStatusText,
       turnCount,
       winner,
     };
@@ -350,6 +357,8 @@ export default function App() {
     doublesCount,
     activeModal,
     logs,
+    chatMessages,
+    turnStatusText,
     turnCount,
     winner,
     broadcastPacket,
@@ -620,6 +629,9 @@ export default function App() {
       setActiveModal(null);
       setTurnCount(1);
       setWinner(null);
+      setChatMessages([]);
+      setQuickThrowOpen(false);
+      setTurnStatusText(`Giliran ${newPlayers[0].name} Jalan!`);
       setLogs([
         {
           id: 'init',
@@ -708,6 +720,7 @@ export default function App() {
     setCanRoll(true);
     setPlacingTrapType(null);
     setIsAnimatingTurn(false);
+    setTurnStatusText(`Giliran ${playersRef.current[nextIdx]?.name ?? ''} Jalan!`);
   }, [addLog, checkWinnerOrBankrupt, emitSfx]);
 
   const finishTurnStep = useCallback(
@@ -733,6 +746,7 @@ export default function App() {
         setDoublesPending(false);
         setCanRoll(true);
         setIsAnimatingTurn(false);
+        setTurnStatusText(`${currentPlayer.name} dapat giliran ekstra (Dadu Kembar)!`);
         addLog(
           `${currentPlayer.name} dapat giliran ekstra karena Dadu Kembar!`,
           'good'
@@ -795,11 +809,12 @@ export default function App() {
         setDoublesPending(false);
         const updated = playersRef.current.map((p) =>
           p.id === playerId
-            ? { ...p, position: 4, inJail: true, jailTurns: 0 }
+            ? { ...p, position: JAIL_TILE_ID, inJail: true, jailTurns: 0 }
             : p
         );
         playersRef.current = updated;
         setPlayers(updated);
+        setTurnStatusText(`${player.name} masuk Kamar Mandi / Cuci Piring!`);
         addLog(
           `${player.name} terkena Razia Omelan Tetangga! Langsung masuk Kamar Mandi / Cuci Piring!`,
           'bad'
@@ -831,12 +846,12 @@ export default function App() {
           setCenterPot(0);
           applyMoneyChange(playerId, pot);
           addLog(
-            `Hoki banget! ${player.name} nemu uang di saku celana sebesar ${formatRupiah(pot)}!`,
+            `Hoki banget! ${player.name} mencairkan Pengumuman Arisan & Kas RT sebesar ${formatRupiah(pot)}!`,
             'good'
           );
         } else {
           addLog(
-            `${player.name} meriksa saku celana di Kas Tengah, tapi masih Rp 0.`,
+            `${player.name} mampir ke Pengumuman Arisan & Kas RT, tapi Kas Tengah masih Rp 0.`,
             'info'
           );
         }
@@ -846,6 +861,7 @@ export default function App() {
 
       if (tile.kind === 'shop') {
         emitSfx('trap_place');
+        setTurnStatusText(`${player.name} belanja di Toko Kelontong!`);
         const modal: ActiveModal = { type: 'shop', playerId };
         activeModalRef.current = modal;
         setActiveModal(modal);
@@ -855,6 +871,9 @@ export default function App() {
       if (tile.kind === 'drama' || tile.kind === 'rezeki') {
         const card = drawCard(tile.kind);
         emitSfx(tile.kind === 'drama' ? 'scold' : 'surprise');
+        setTurnStatusText(
+          `${player.name} buka Kartu ${tile.kind === 'drama' ? 'Drama' : 'Rezeki'}!`
+        );
         const modal: ActiveModal = { type: 'card', card, playerId };
         activeModalRef.current = modal;
         setActiveModal(modal);
@@ -863,6 +882,7 @@ export default function App() {
 
       const prop = propertiesRef.current[tile.id];
       if (!prop || prop.ownerId === null) {
+        setTurnStatusText(`${player.name} menawar ${tile.shortName}...`);
         const modal: ActiveModal = {
           type: 'buy_property',
           tileId: tile.id,
@@ -910,6 +930,7 @@ export default function App() {
 
       const rent = (tile.baseRent || 0) * Math.pow(2, prop.level - 1);
       emitSfx('coin');
+      setTurnStatusText(`${player.name} bayar sewa ${formatCompactRupiah(rent)} ke ${owner.name}!`);
       addLog(
         `${player.name} bayar sewa ${tile.name} (Lv.${prop.level}) sebesar ${formatRupiah(rent)} ke ${owner.name}.`,
         'bad'
@@ -934,10 +955,10 @@ export default function App() {
         playersRef.current.find((p) => p.id === playerId)?.position || 0;
 
       for (let i = 0; i < steps; i++) {
-        await sleep(240);
+        await sleep(500);
         if (gameSessionIdRef.current !== sessionId) return currentPos;
 
-        currentPos = (currentPos + direction + 24) % 24;
+        currentPos = (currentPos + direction + BOARD_TILE_COUNT) % BOARD_TILE_COUNT;
         emitSfx('step');
 
         playersRef.current = playersRef.current.map((p) =>
@@ -954,7 +975,7 @@ export default function App() {
         }
       }
 
-      await sleep(160);
+      await sleep(220);
       if (gameSessionIdRef.current !== sessionId) return currentPos;
 
       playersRef.current = playersRef.current.map((p) =>
@@ -1052,6 +1073,7 @@ export default function App() {
         ownerId: owner.id,
         detail,
       };
+      setTurnStatusText(`${victim.name} kena ${meta.name}!`);
       activeModalRef.current = modal;
       setActiveModal(modal);
     },
@@ -1084,6 +1106,7 @@ export default function App() {
     setCanRoll(false);
     setIsAnimatingTurn(true);
     setIsRolling(true);
+    setTurnStatusText(`${player.name} sedang mengocok dadu...`);
     emitSfx('dice');
 
     for (let i = 0; i < 6; i++) {
@@ -1110,6 +1133,7 @@ export default function App() {
           p.id === player.id ? { ...p, inJail: false, jailTurns: 0 } : p
         );
         setPlayers(playersRef.current);
+        setTurnStatusText(`${player.name} bebas! Melangkah ${total} petak...`);
         addLog(
           `Mantap! ${player.name} lempar dadu kembar (${d1} & ${d2}) dan bebas dari Cuci Piring!`,
           'good'
@@ -1138,6 +1162,7 @@ export default function App() {
             finishTurnStep(false);
             return;
           }
+          setTurnStatusText(`${player.name} bayar denda & jalan ${total} petak...`);
           const landingPos = await walkSteps(player.id, total, 1);
           if (gameSessionIdRef.current !== sessionId) return;
           await checkTrapAndResolve(player.id, landingPos);
@@ -1147,6 +1172,7 @@ export default function App() {
             p.id === player.id ? { ...p, jailTurns: nextJailTurns } : p
           );
           setPlayers(playersRef.current);
+          setTurnStatusText(`${player.name} belum kembar (${d1} & ${d2})`);
           addLog(
             `${player.name} lempar ${d1} & ${d2} (belum kembar). Tetap cuci piring (${nextJailTurns}/3).`,
             'info'
@@ -1167,10 +1193,11 @@ export default function App() {
         setDoublesPending(false);
         playersRef.current = playersRef.current.map((p) =>
           p.id === player.id
-            ? { ...p, position: 4, inJail: true, jailTurns: 0 }
+            ? { ...p, position: JAIL_TILE_ID, inJail: true, jailTurns: 0 }
             : p
         );
         setPlayers(playersRef.current);
+        setTurnStatusText(`${player.name} kembar 3x! Masuk Cuci Piring!`);
         addLog(
           `Dadu kembar 3x berturut-turut! ${player.name} dicurigai curang & masuk Kamar Mandi / Cuci Piring!`,
           'bad'
@@ -1180,6 +1207,7 @@ export default function App() {
       } else {
         doublesPendingRef.current = true;
         setDoublesPending(true);
+        setTurnStatusText(`${player.name} dadu kembar ${d1}+${d2}=${total}! Jalan...`);
         addLog(
           `${player.name} melempar dadu kembar ${d1} & ${d2} (Total ${total})!`,
           'good'
@@ -1188,6 +1216,7 @@ export default function App() {
     } else {
       doublesPendingRef.current = false;
       setDoublesPending(false);
+      setTurnStatusText(`${player.name} dapat ${d1} + ${d2} = ${total} langkah!`);
       addLog(
         `${player.name} melempar dadu ${d1} + ${d2} = ${total} langkah.`,
         'info'
@@ -1402,7 +1431,7 @@ export default function App() {
       setDoublesPending(false);
       playersRef.current = playersRef.current.map((p) =>
         p.id === playerId
-          ? { ...p, position: 4, inJail: true, jailTurns: 0 }
+          ? { ...p, position: JAIL_TILE_ID, inJail: true, jailTurns: 0 }
           : p
       );
       setPlayers(playersRef.current);
@@ -1415,7 +1444,8 @@ export default function App() {
     }
 
     if (card.effectType === 'move_start') {
-      const stepsToStart = (24 - player.position) % 24 || 24;
+      const stepsToStart =
+        (BOARD_TILE_COUNT - player.position) % BOARD_TILE_COUNT || BOARD_TILE_COUNT;
       addLog(
         `Kartu "${card.title}": ${player.name} melesat menuju START / GAJIAN!`,
         'good'
@@ -1545,12 +1575,30 @@ export default function App() {
       setTimeout(() => {
         addLog(
           `${fromPlayer.name} melempar ${propMeta.name} ke ${toPlayer.name}! (${propMeta.reaction})`,
-          prop === 'bunga' || prop === 'kado' ? 'good' : 'trap'
+          prop === 'bantal' || prop === 'kacang' ? 'good' : 'trap'
         );
       }, 430);
     },
     [addLog, animateThrowPropVisual, broadcastPacket]
   );
+
+  const executeSendChat = useCallback((senderId: number, rawText: string) => {
+    const clean = rawText.trim().slice(0, 80);
+    if (!clean) return;
+    const sender = playersRef.current.find((p) => p.id === senderId);
+    if (!sender) return;
+
+    const entry: ChatMessage = {
+      id: `chat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      senderId: sender.id,
+      senderName: sender.name,
+      senderColor: sender.color,
+      text: clean,
+      timestamp: Date.now(),
+    };
+    soundEngine.playChatPop();
+    setChatMessages((prev) => [...prev.slice(-59), entry]);
+  }, []);
 
   // Process incoming Client Actions on the authoritative Host
   const processClientAction = useCallback(
@@ -1563,6 +1611,10 @@ export default function App() {
           payload.prop,
           null
         );
+        return;
+      }
+      if (payload.action === 'SEND_CHAT') {
+        executeSendChat(playerId, payload.text);
         return;
       }
 
@@ -1607,6 +1659,7 @@ export default function App() {
       executePlaceTrap,
       executeResolveCard,
       executeRollDice,
+      executeSendChat,
       executeSkipProperty,
       executeThrowProp,
       executeUpgradeProperty,
@@ -1874,6 +1927,14 @@ export default function App() {
             setCanRoll(s.canRoll);
             setDoublesCount(s.doublesCount);
             setLogs(s.logs);
+            setChatMessages((prev) => {
+              const next = s.chatMessages || [];
+              if (next.length > prev.length) {
+                soundEngine.playChatPop();
+              }
+              return next;
+            });
+            setTurnStatusText(s.turnStatusText || '');
             setTurnCount(s.turnCount);
             setWinner(s.winner);
 
@@ -2137,6 +2198,18 @@ export default function App() {
     executeThrowProp(fromPlayerId, toPlayerId, prop, originElement);
   };
 
+  const handleSendChat = (senderId: number, text: string) => {
+    if (onlineState.role === 'client') {
+      sendActionToHost({
+        action: 'SEND_CHAT',
+        senderId,
+        text,
+      });
+      return;
+    }
+    executeSendChat(senderId, text);
+  };
+
   const handleReturnToLobby = () => {
     gameSessionIdRef.current += 1;
     soundEngine.stopBgm();
@@ -2282,15 +2355,25 @@ export default function App() {
             <GameBoard
               players={players}
               currentPlayerId={activeTurnPlayer?.id ?? -1}
+              currentPlayer={activeTurnPlayer}
               properties={properties}
               trapsOnBoard={trapsOnBoard}
               centerPot={centerPot}
               dice={dice}
               isRolling={isRolling}
+              isAnimatingTurn={isAnimatingTurn}
+              canRoll={canRoll}
+              doublesCount={doublesCount}
+              turnStatusText={turnStatusText}
+              isOnlineMode={isOnlineMode}
+              localPlayerId={onlineState.localPlayerId}
+              isLocalTurn={isLocalTurn}
               placingTrapType={placingTrapType}
               screenShake={screenShake}
               floatingDeltas={floatingDeltas}
               hitReactions={hitReactions}
+              onRollDice={handleRollDice}
+              onPayJailFine={handlePayJailFine}
               onTileClick={handleTileClick}
               onCancelTrapMode={() => setPlacingTrapType(null)}
             />
@@ -2302,16 +2385,12 @@ export default function App() {
               currentPlayerIndex={currentPlayerIndex}
               properties={properties}
               logs={logs}
-              isAnimatingTurn={isAnimatingTurn}
-              canRoll={canRoll}
-              doublesCount={doublesCount}
-              placingTrapType={placingTrapType}
+              chatMessages={chatMessages}
               isOnlineMode={isOnlineMode}
               localPlayerId={onlineState.localPlayerId}
-              onRollDice={handleRollDice}
-              onPayJailFine={handlePayJailFine}
-              onStartPlaceTrap={handleStartPlaceTrap}
-              onThrowProp={handleThrowProp}
+              onOpenThrowModal={() => setQuickThrowOpen(true)}
+              onOpenTrapMenu={() => openMenu('traps')}
+              onSendChat={handleSendChat}
             />
           </aside>
         </div>
@@ -2364,106 +2443,91 @@ export default function App() {
             })}
           </div>
 
-          {/* Center Auto-Scaled Board */}
+          {/* Center Auto-Scaled Board (holds Dice, Kocok Dadu & Status Notification) */}
           <div className="flex-1 min-h-0 min-w-0 px-1.5 py-1 flex items-center justify-center">
             <GameBoard
               players={players}
               currentPlayerId={activeTurnPlayer?.id ?? -1}
+              currentPlayer={activeTurnPlayer}
               properties={properties}
               trapsOnBoard={trapsOnBoard}
               centerPot={centerPot}
               dice={dice}
               isRolling={isRolling}
+              isAnimatingTurn={isAnimatingTurn}
+              canRoll={canRoll}
+              doublesCount={doublesCount}
+              turnStatusText={turnStatusText}
+              isOnlineMode={isOnlineMode}
+              localPlayerId={onlineState.localPlayerId}
+              isLocalTurn={isLocalTurn}
               placingTrapType={placingTrapType}
               screenShake={screenShake}
               floatingDeltas={floatingDeltas}
               hitReactions={hitReactions}
+              onRollDice={handleRollDice}
+              onPayJailFine={handlePayJailFine}
               onTileClick={handleTileClick}
               onCancelTrapMode={() => setPlacingTrapType(null)}
             />
           </div>
 
-          {/* Bottom Thumb Action Dock */}
-          <div className="shrink-0 bg-white border-t-[2.5px] border-[#2B2118] px-2.5 py-1.5 sm:py-2 flex items-center gap-1.5 sm:gap-2 z-30">
-            <div className="flex-1 min-w-0">
-              {!isLocalTurn ? (
-                <div className="py-2 px-2.5 rounded-xl bg-amber-50 border-2 border-[#2B2118] flex items-center gap-1.5 text-xs font-extrabold text-[#2B2118] truncate">
-                  <Lock className="w-3.5 h-3.5 text-orange-600 shrink-0" />
-                  <span className="truncate">
-                    Giliran {activeTurnPlayer?.name} sedang jalan...
+          {/* Bottom Panel: Live Chat Keluarga + Always-Active Lempar (Left) & Perangkap (Right) */}
+          <div className="shrink-0 bg-white border-t-[2.5px] border-[#2B2118] px-2.5 py-1.5 flex flex-col gap-1.5 z-30">
+            <LiveChatPanel
+              messages={chatMessages}
+              players={players}
+              currentPlayer={activeTurnPlayer}
+              isOnlineMode={isOnlineMode}
+              localPlayerId={onlineState.localPlayerId}
+              variant="mobile"
+              onSendChat={handleSendChat}
+            />
+
+            <div className="grid grid-cols-2 gap-2">
+              {/* "Lempar" directly to the LEFT of "Perangkap", ALWAYS enabled */}
+              <button
+                type="button"
+                disabled={players.filter((p) => !p.bankrupt).length < 2}
+                onClick={() => setQuickThrowOpen(true)}
+                aria-label="Lempar Properti"
+                className="cartoon-btn py-1.5 px-3 rounded-xl bg-amber-300 hover:bg-amber-400 disabled:bg-slate-200 disabled:text-slate-400 text-[#2B2118] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Send className="w-4 h-4 text-orange-700 shrink-0" />
+                <span>Lempar</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openMenu('traps')}
+                aria-label="Pasang Perangkap"
+                className="cartoon-btn py-1.5 px-3 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-800 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+                <span>Perangkap</span>
+                {(activeTurnPlayer?.traps.length || 0) > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] leading-none font-extrabold">
+                    {activeTurnPlayer?.traps.length}
                   </span>
-                </div>
-              ) : activeTurnPlayer?.inJail && canRoll ? (
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={activeTurnPlayer.money < 50000 || isAnimatingTurn}
-                    onClick={handlePayJailFine}
-                    className="cartoon-btn flex-1 py-2 px-2 rounded-xl bg-amber-400 hover:bg-amber-500 disabled:bg-slate-200 disabled:text-slate-400 text-[#2B2118] text-xs font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-                  >
-                    <KeyRound className="w-3.5 h-3.5" />
-                    <span>Denda 50rb</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isAnimatingTurn}
-                    onClick={handleRollDice}
-                    className="cartoon-btn flex-1 py-2 px-2 rounded-xl bg-orange-500 hover:bg-orange-600 disabled:bg-slate-300 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-                  >
-                    <Dices className="w-3.5 h-3.5" />
-                    <span>Kembar</span>
-                  </button>
-                </div>
-              ) : canRoll ? (
-                <button
-                  type="button"
-                  disabled={isAnimatingTurn || Boolean(placingTrapType)}
-                  onClick={handleRollDice}
-                  className="cartoon-btn w-full py-2 px-3 rounded-xl bg-orange-500 hover:bg-orange-600 disabled:bg-slate-300 disabled:text-slate-500 text-white font-display text-sm sm:text-base font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Dices className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-                  <span className="truncate">
-                    {isAnimatingTurn
-                      ? 'Melangkah...'
-                      : `Kocok (${activeTurnPlayer?.name ?? ''})`}
-                  </span>
-                </button>
-              ) : (
-                <div className="py-2 px-2.5 rounded-xl bg-[#FFF8EB] border-2 border-[#EADBC4] text-center text-xs font-bold text-[#6B5847] truncate">
-                  Menyerahkan dadu...
-                </div>
-              )}
+                )}
+              </button>
             </div>
-
-            <button
-              type="button"
-              onClick={() => openMenu('traps')}
-              aria-label="Pasang Perangkap"
-              className="relative cartoon-btn py-2 px-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer shrink-0"
-            >
-              <ShieldAlert className="w-4 h-4" />
-              <span className="hidden sm:inline">Perangkap</span>
-              {(activeTurnPlayer?.traps.length || 0) > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] leading-none font-extrabold">
-                  {activeTurnPlayer?.traps.length}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openMenu('throw')}
-              aria-label="Lempar Properti"
-              className="cartoon-btn py-2 px-2.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-[#2B2118] text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer shrink-0"
-            >
-              <Send className="w-4 h-4 text-orange-600" />
-              <span className="hidden sm:inline">Lempar</span>
-            </button>
           </div>
         </div>
       </main>
 
       <ThrowPropsOverlay flyingThrows={flyingThrows} />
+
+      {/* Quick Anytime Throw Modal (Sendal Jepit, Bantal Sofa, Gumpalan Kertas, Kacang Kulit) */}
+      <QuickThrowModal
+        open={quickThrowOpen}
+        players={players}
+        currentPlayer={activeTurnPlayer}
+        isOnlineMode={isOnlineMode}
+        localPlayerId={onlineState.localPlayerId}
+        onClose={() => setQuickThrowOpen(false)}
+        onThrowProp={handleThrowProp}
+      />
 
       {/* Anytime Menu Modal (Lempar, Perangkap, Pemain, Log, Suara, Fullscreen, Lobby) */}
       <GameMenuModal

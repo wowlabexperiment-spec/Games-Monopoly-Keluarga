@@ -186,10 +186,11 @@ type SfxKey =
   | 'sticky'
   | 'trap_place'
   | 'whoosh'
-  | 'impact_bunga'
-  | 'impact_kado'
   | 'impact_sendal'
-  | 'impact_durian'
+  | 'impact_bantal'
+  | 'impact_kertas'
+  | 'impact_kacang'
+  | 'chat'
   | 'surprise'
   | 'victory';
 
@@ -329,39 +330,43 @@ class SoundEngine {
       0.2
     );
 
-    // 12. Prop impacts
-    this.wavCache.impact_bunga = synthSegmentsToWavUrl(
-      [
-        { t: 0.0, d: 0.09, f0: 659, wave: 'triangle', amp: 0.85, decay: 2.4 },
-        { t: 0.06, d: 0.09, f0: 880, wave: 'triangle', amp: 0.85, decay: 2.4 },
-        { t: 0.12, d: 0.18, f0: 1175, wave: 'triangle', amp: 0.88, decay: 2.5 },
-      ],
-      0.32
-    );
-
-    this.wavCache.impact_kado = synthSegmentsToWavUrl(
-      [
-        { t: 0.0, d: 0.09, f0: 523, wave: 'triangle', amp: 0.85, decay: 2.4 },
-        { t: 0.06, d: 0.09, f0: 784, wave: 'triangle', amp: 0.85, decay: 2.4 },
-        { t: 0.12, d: 0.2, f0: 1046, wave: 'square', amp: 0.82, decay: 2.4 },
-      ],
-      0.34
-    );
-
+    // 12. Prop impacts (Sendal Jepit, Bantal Sofa, Gumpalan Kertas, Kacang Kulit)
     this.wavCache.impact_sendal = synthSegmentsToWavUrl(
       [
         { t: 0.0, d: 0.1, f0: 0, wave: 'noise', amp: 0.85, decay: 4.5 },
-        { t: 0.0, d: 0.14, f0: 620, f1: 240, wave: 'square', amp: 0.9, decay: 3.5 },
+        { t: 0.0, d: 0.14, f0: 640, f1: 240, wave: 'square', amp: 0.9, decay: 3.5 },
       ],
       0.16
     );
 
-    this.wavCache.impact_durian = synthSegmentsToWavUrl(
+    this.wavCache.impact_bantal = synthSegmentsToWavUrl(
       [
-        { t: 0.0, d: 0.14, f0: 0, wave: 'noise', amp: 0.78, decay: 3.8 },
-        { t: 0.0, d: 0.22, f0: 430, f1: 190, wave: 'square', amp: 0.88, decay: 3.0 },
+        { t: 0.0, d: 0.16, f0: 460, f1: 350, wave: 'triangle', amp: 0.88, decay: 2.8 },
+        { t: 0.04, d: 0.12, f0: 0, wave: 'noise', amp: 0.55, decay: 4.2 },
       ],
-      0.24
+      0.2
+    );
+
+    this.wavCache.impact_kertas = synthSegmentsToWavUrl(
+      [
+        { t: 0.0, d: 0.09, f0: 880, f1: 520, wave: 'triangle', amp: 0.85, decay: 4.2 },
+        { t: 0.03, d: 0.07, f0: 0, wave: 'noise', amp: 0.45, decay: 5.0 },
+      ],
+      0.12
+    );
+
+    this.wavCache.impact_kacang = synthSegmentsToWavUrl(
+      [
+        { t: 0.0, d: 0.055, f0: 1050, f1: 720, wave: 'square', amp: 0.82, decay: 4.0 },
+        { t: 0.06, d: 0.07, f0: 1180, f1: 780, wave: 'triangle', amp: 0.86, decay: 3.6 },
+      ],
+      0.15
+    );
+
+    // Chat notification pop
+    this.wavCache.chat = synthSegmentsToWavUrl(
+      [{ t: 0.0, d: 0.08, f0: 660, f1: 990, wave: 'triangle', amp: 0.72, decay: 3.5 }],
+      0.1
     );
 
     // 13. Laugh / Surprise card
@@ -541,10 +546,14 @@ class SoundEngine {
   }
 
   public playPropImpact(prop: ThrowablePropType) {
-    if (prop === 'bunga') this.playSfxKey('impact_bunga');
-    else if (prop === 'kado') this.playSfxKey('impact_kado');
-    else if (prop === 'sendal') this.playSfxKey('impact_sendal');
-    else this.playSfxKey('impact_durian');
+    if (prop === 'sendal') this.playSfxKey('impact_sendal');
+    else if (prop === 'bantal') this.playSfxKey('impact_bantal');
+    else if (prop === 'kertas') this.playSfxKey('impact_kertas');
+    else this.playSfxKey('impact_kacang');
+  }
+
+  public playChatPop() {
+    this.playSfxKey('chat');
   }
 
   public playLaughSurprise() {

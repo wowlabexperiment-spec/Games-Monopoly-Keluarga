@@ -31,11 +31,38 @@
 }
 
 .animate-sprite-walk {
-  animation: sprite-steps-4 0.44s steps(4, end) infinite;
+  animation: sprite-steps-4 0.5s steps(4, end) infinite;
 }
 
 .animate-sprite-trap {
   animation: sprite-steps-4 0.72s steps(4, end) infinite;
+}
+
+/* Die-cut sticker style: thick solid white outline + soft drop shadow */
+.sticker-outline {
+  filter:
+    drop-shadow(2.5px 0 0 #ffffff)
+    drop-shadow(-2.5px 0 0 #ffffff)
+    drop-shadow(0 2.5px 0 #ffffff)
+    drop-shadow(0 -2.5px 0 #ffffff)
+    drop-shadow(2px 2px 0 #ffffff)
+    drop-shadow(-2px 2px 0 #ffffff)
+    drop-shadow(2px -2px 0 #ffffff)
+    drop-shadow(-2px -2px 0 #ffffff)
+    drop-shadow(0 4px 5px rgba(43, 33, 24, 0.42));
+}
+
+.sticker-outline-lg {
+  filter:
+    drop-shadow(3.5px 0 0 #ffffff)
+    drop-shadow(-3.5px 0 0 #ffffff)
+    drop-shadow(0 3.5px 0 #ffffff)
+    drop-shadow(0 -3.5px 0 #ffffff)
+    drop-shadow(2.5px 2.5px 0 #ffffff)
+    drop-shadow(-2.5px 2.5px 0 #ffffff)
+    drop-shadow(2.5px -2.5px 0 #ffffff)
+    drop-shadow(-2.5px -2.5px 0 #ffffff)
+    drop-shadow(0 6px 8px rgba(43, 33, 24, 0.48));
 }
 
 /* Screen shake for Petasan Kaget */

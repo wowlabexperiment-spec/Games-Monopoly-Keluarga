@@ -2,6 +2,7 @@ import Peer, { DataConnection } from 'peerjs';
 import {
   ActiveModal,
   CharacterId,
+  ChatMessage,
   GameLogEntry,
   GamePhase,
   Player,
@@ -37,6 +38,8 @@ export interface SyncedGameState {
   doublesCount: number;
   activeModal: ActiveModal;
   logs: GameLogEntry[];
+  chatMessages: ChatMessage[];
+  turnStatusText: string;
   turnCount: number;
   winner: Player | null;
 }
@@ -81,6 +84,11 @@ export type ClientActionPayload =
       fromPlayerId: number;
       toPlayerId: number;
       prop: ThrowablePropType;
+    }
+  | {
+      action: 'SEND_CHAT';
+      senderId: number;
+      text: string;
     };
 
 export type PeerPacket =

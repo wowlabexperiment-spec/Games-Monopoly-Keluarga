@@ -10,6 +10,7 @@ interface SpriteAnimatorProps {
   aspectRatio?: string;
   animate?: boolean;
   animationType?: 'walk' | 'trap';
+  sticker?: 'none' | 'sm' | 'lg';
   className?: string;
   fallbackLabel?: string;
 }
@@ -20,6 +21,7 @@ export const SpriteAnimator: React.FC<SpriteAnimatorProps> = ({
   aspectRatio = '1 / 1',
   animate = false,
   animationType = 'walk',
+  sticker = 'none',
   className = '',
   fallbackLabel,
 }) => {
@@ -59,9 +61,16 @@ export const SpriteAnimator: React.FC<SpriteAnimatorProps> = ({
     );
   }
 
+  const stickerClass =
+    sticker === 'lg'
+      ? 'sticker-outline-lg'
+      : sticker === 'sm'
+      ? 'sticker-outline'
+      : '';
+
   return (
     <div
-      className={`relative overflow-hidden select-none ${className}`}
+      className={`relative overflow-hidden select-none ${stickerClass} ${className}`}
       style={{ aspectRatio }}
     >
       <img

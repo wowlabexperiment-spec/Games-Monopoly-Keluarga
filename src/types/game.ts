@@ -24,8 +24,8 @@ export interface TileDefinition {
   price?: number;
   baseRent?: number;
   description: string;
-  gridCol: number; // 0..8
-  gridRow: number; // 0..4
+  gridCol: number; // 0..10
+  gridRow: number; // 0..5
 }
 
 export interface PropertyState {
@@ -105,7 +105,7 @@ export type ActiveModal =
 
 export type GamePhase = 'LOBBY' | 'PLAYING' | 'GAME_OVER';
 
-export type ThrowablePropType = 'bunga' | 'durian' | 'sendal' | 'kado';
+export type ThrowablePropType = 'sendal' | 'bantal' | 'kertas' | 'kacang';
 
 export interface FlyingThrow {
   id: string;
@@ -116,5 +116,14 @@ export interface FlyingThrow {
   startY: number;
   endX: number;
   endY: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  senderId: number;
+  senderName: string;
+  senderColor: string;
+  text: string;
+  timestamp: number;
 }
 

@@ -270,9 +270,11 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                     }}
                     className={`cartoon-btn ${item.bgClass} rounded-2xl p-3 flex flex-col items-center justify-center gap-1.5 cursor-pointer`}
                   >
-                    <PropCartoonIcon prop={item.id} className="w-9 h-9" />
+                    <div className="sticker-outline">
+                      <PropCartoonIcon prop={item.id} className="w-9 h-9" />
+                    </div>
                     <span className="text-xs font-extrabold text-[#2B2118]">
-                      Lempar {item.name}
+                      {item.name}
                     </span>
                   </button>
                 ))}
@@ -324,6 +326,7 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                             aspectRatio={tType === 'petasan' ? '300 / 396' : '1 / 1'}
                             animate={true}
                             animationType="trap"
+                            sticker="sm"
                             className="h-full"
                           />
                         </div>
