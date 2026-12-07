@@ -1,40 +1,208 @@
 import { ThrowablePropType } from '../types/game';
 
-// Web Audio API Synthesizer — Mobile-safe (Android Chrome & iOS Safari)
-// Zero external audio files required.
+// HTML5 <audio> PCM WAV Synthesizer — 100% compatible with Android Chrome, Realme Browser & iOS Safari
+// Generates crisp in-memory PCM WAV Data-URIs (zero external audio files required)
 
-let globalAudioCtx: AudioContext | null = null;
-let silentBufferUnlocked = false;
-let unlockListenersAttached = false;
+const SAMPLE_RATE = 22050;
 
-function getAudioContextConstructor(): typeof AudioContext | null {
-  if (typeof window === 'undefined') return null;
-  return (
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext })
-      .webkitAudioContext ||
-    null
-  );
+type WaveType = 'triangle' | 'square' | 'noise';
+
+interface ToneSegment {
+  /** Start offset in seconds */
+  t: number;
+  /** Duration in seconds */
+  d: number;
+  /** Start frequency in Hz (ignored for noise) */
+  f0: number;
+  /** End frequency in Hz (ignored for noise) */
+  f1?: number;
+  wave: WaveType;
+  /** Peak amplitude 0.0 - 0.95 */
+  amp: number;
+  /** Optional decay steepness (higher = faster decay) */
+  decay?: number;
 }
 
-function playSilentUnlockBuffer(ctx: AudioContext) {
-  try {
-    const buffer = ctx.createBuffer(1, 1, 22050);
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    source.connect(ctx.destination);
-    source.start(0);
-    silentBufferUnlocked = true;
-  } catch {
-    // Ignore if context is not yet ready to start buffer
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 8192;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode.apply(null, Array.from(chunk));
   }
+  return btoa(binary);
 }
+
+function encodePcmWavDataUrl(samples: Float32Array, sampleRate = SAMPLE_RATE): string {
+  const numSamples = samples.length;
+  const dataSize = numSamples * 2; // 16-bit mono
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  // Standard RIFF/WAVE PCM header
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM subchunk size
+  view.setUint16(20, 1, true); // AudioFormat = 1 (PCM)
+  view.setUint16(22, 1, true); // NumChannels = 1 (Mono)
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true); // ByteRate
+  view.setUint16(32, 2, true); // BlockAlign
+  view.setUint16(34, 16, true); // BitsPerSample
+  writeStr(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  let offset = 44;
+  for (let i = 0; i < numSamples; i++) {
+    const clamped = Math.max(-0.96, Math.min(0.96, samples[i]));
+    const int16 = clamped < 0 ? clamped * 32768 : clamped * 32767;
+    view.setInt16(offset, int16, true);
+    offset += 2;
+  }
+
+  return `data:audio/wav;base64,${uint8ToBase64(new Uint8Array(buffer))}`;
+}
+
+function synthSegmentsToWavUrl(segments: ToneSegment[], totalDurationSec: number): string {
+  const totalSamples = Math.max(1, Math.ceil(totalDurationSec * SAMPLE_RATE));
+  const mix = new Float32Array(totalSamples);
+
+  for (const seg of segments) {
+    const startIdx = Math.max(0, Math.floor(seg.t * SAMPLE_RATE));
+    const segSamples = Math.max(1, Math.floor(seg.d * SAMPLE_RATE));
+    const endIdx = Math.min(totalSamples, startIdx + segSamples);
+    const f1 = seg.f1 ?? seg.f0;
+    const attackSamples = Math.min(Math.floor(0.006 * SAMPLE_RATE), Math.floor(segSamples * 0.2));
+
+    let phase = 0;
+    for (let i = startIdx; i < endIdx; i++) {
+      const localIdx = i - startIdx;
+      const progress = segSamples > 1 ? localIdx / (segSamples - 1) : 1;
+
+      // Fast click-free attack + natural envelope
+      let env = 1;
+      if (attackSamples > 0 && localIdx < attackSamples) {
+        env = localIdx / attackSamples;
+      } else if (seg.decay && seg.decay > 0) {
+        env = Math.exp(-progress * seg.decay);
+      } else {
+        // Smooth tail fade on the last 18%
+        env = progress > 0.82 ? (1 - progress) / 0.18 : 1 - progress * 0.35;
+      }
+
+      let raw = 0;
+      if (seg.wave === 'noise') {
+        // Crisp band-friendly white/gritty noise for explosions & slaps
+        raw = Math.random() * 2 - 1;
+      } else {
+        const freq = seg.f0 + (f1 - seg.f0) * progress;
+        phase += freq / SAMPLE_RATE;
+        const frac = phase - Math.floor(phase);
+        if (seg.wave === 'square') {
+          raw = frac < 0.5 ? 0.88 : -0.88;
+        } else {
+          // Triangle wave: rich & punchy on mobile mono speakers without piercing harshness
+          raw = 4 * Math.abs(frac - 0.5) - 1;
+        }
+      }
+
+      mix[i] += raw * seg.amp * env;
+    }
+  }
+
+  return encodePcmWavDataUrl(mix);
+}
+
+function buildBgmWavDataUrl(): string {
+  // Cheerful bouncy 16-beat family board game loop (~3.68s seamless)
+  // Frequencies kept in phone-speaker-friendly 350Hz - 1100Hz range
+  const stepDur = 0.22;
+  const melody = [
+    523.25, 0, 659.25, 783.99,
+    659.25, 0, 587.33, 523.25,
+    440.0, 523.25, 659.25, 0,
+    587.33, 0, 392.0, 0,
+    523.25, 0, 659.25, 880.0,
+    783.99, 0, 659.25, 587.33,
+    523.25, 587.33, 659.25, 523.25,
+    392.0, 440.0, 523.25, 0,
+  ];
+  const harmony = [
+    392.0, 0, 523.25, 0,
+    392.0, 0, 440.0, 0,
+    349.23, 0, 440.0, 0,
+    392.0, 0, 349.23, 0,
+    392.0, 0, 523.25, 0,
+    523.25, 0, 440.0, 0,
+    392.0, 0, 440.0, 0,
+    349.23, 0, 392.0, 0,
+  ];
+
+  const segments: ToneSegment[] = [];
+  for (let i = 0; i < melody.length; i++) {
+    const t = i * stepDur;
+    if (melody[i] > 0) {
+      segments.push({
+        t,
+        d: 0.19,
+        f0: melody[i],
+        wave: 'triangle',
+        amp: 0.42,
+        decay: 2.8,
+      });
+    }
+    if (harmony[i] > 0) {
+      segments.push({
+        t,
+        d: 0.2,
+        f0: harmony[i],
+        wave: 'triangle',
+        amp: 0.25,
+        decay: 2.2,
+      });
+    }
+  }
+
+  return synthSegmentsToWavUrl(segments, melody.length * stepDur);
+}
+
+type SfxKey =
+  | 'confirm'
+  | 'dice'
+  | 'step'
+  | 'coin'
+  | 'buy'
+  | 'trap_trigger'
+  | 'explosion'
+  | 'scold'
+  | 'sticky'
+  | 'trap_place'
+  | 'whoosh'
+  | 'impact_bunga'
+  | 'impact_kado'
+  | 'impact_sendal'
+  | 'impact_durian'
+  | 'surprise'
+  | 'victory';
+
+let unlockListenersAttached = false;
 
 class SoundEngine {
   public muted = false;
-  private bgmTimer: number | null = null;
+  private wavCache: Partial<Record<SfxKey, string>> = {};
+  private bgmWavUrl: string | null = null;
+  private silentWavUrl: string | null = null;
+  private bgmAudio: HTMLAudioElement | null = null;
   private bgmPlaying = false;
-  private bgmStep = 0;
+  private unlocked = false;
 
   constructor() {
     this.attachGlobalUnlockListeners();
@@ -44,518 +212,347 @@ class SoundEngine {
     if (unlockListenersAttached || typeof document === 'undefined') return;
     unlockListenersAttached = true;
 
-    const handleFirstOrResumeGesture = () => {
-      void this.unlockAudio();
+    const handleGestureUnlock = () => {
+      this.unlockAudio(false);
     };
 
     const opts: AddEventListenerOptions = { passive: true };
-    document.addEventListener('touchstart', handleFirstOrResumeGesture, opts);
-    document.addEventListener('pointerdown', handleFirstOrResumeGesture, opts);
-    document.addEventListener('click', handleFirstOrResumeGesture, opts);
+    document.addEventListener('touchstart', handleGestureUnlock, opts);
+    document.addEventListener('pointerdown', handleGestureUnlock, opts);
+    document.addEventListener('click', handleGestureUnlock, opts);
   }
 
-  private createOrGetGlobalContext(): AudioContext | null {
-    if (typeof window === 'undefined') return null;
-    if (!globalAudioCtx) {
-      const AudioCtx = getAudioContextConstructor();
-      if (!AudioCtx) return null;
-      globalAudioCtx = new AudioCtx();
+  private ensureWavBank() {
+    if (typeof window === 'undefined') return;
+    if (!this.silentWavUrl) {
+      this.silentWavUrl = encodePcmWavDataUrl(new Float32Array(256));
     }
-    return globalAudioCtx;
+
+    if (this.wavCache.confirm) return;
+
+    // 1. Confirmation chime ("Ting-Tung!" high, loud, crystal clear on phone speakers)
+    this.wavCache.confirm = synthSegmentsToWavUrl(
+      [
+        { t: 0.0, d: 0.13, f0: 784, f1: 784, wave: 'triangle', amp: 0.9, decay: 2.2 },
+        { t: 0.1, d: 0.24, f0: 1175, f1: 1175, wave: 'triangle', amp: 0.9, decay: 2.6 },
+      ],
+      0.36
+    );
+
+    // 2. Dice rattle (6 crisp wooden taps in 400Hz - 950Hz)
+    this.wavCache.dice = synthSegmentsToWavUrl(
+      [
+        { t: 0.0, d: 0.055, f0: 520, f1: 370, wave: 'triangle', amp: 0.85, decay: 4.0 },
+        { t: 0.06, d: 0.055, f0: 760, f1: 420, wave: 'square', amp: 0.8, decay: 4.5 },
+        { t: 0.12, d: 0.055, f0: 610, f1: 380, wave: 'triangle', amp: 0.85, decay: 4.0 },
+        { t: 0.18, d: 0.055, f0: 880, f1: 450, wave: 'square', amp: 0.8, decay: 4.5 },
+        { t: 0.24, d: 0.055, f0: 670, f1: 390, wave: 'triangle', amp: 0.85, decay: 4.0 },
+        { t: 0.3, d: 0.075, f0: 940, f1: 480, wave: 'triangle', amp: 0.9, decay: 3.5 },
+      ],
+      0.39
+    );
+
+    // 3. Footstep pop (warm bouncy pop 560Hz -> 360Hz)
+    this.wavCache.step = synthSegmentsToWavUrl(
+      [{ t: 0.0, d: 0.08, f0: 560, f1: 360, wave: 'triangle', amp: 0.85, decay: 3.5 }],
+      0.09
+    );
+
+    // 4. Coin jingle (sparkling 988Hz + 1180Hz)
+    this.wavCache.coin = synthSegmentsToWavUrl(
+      [
+        { t: 0.0, d: 0.12, f0: 988, f1: 988, wave: 'square', amp: 0.82, decay: 2.6 },
+        { t: 0.08, d: 0.24, f0: 1180, f1: 1180, wave: 'triangle', amp: 0.9, decay: 2.4 },
+      ],
+      0.34
+    );
+
+    // 5. Property buy / upgrade (bright major triad arpeggio)
+    this.wavCache.buy = synthSegmentsToWavUrl(
+      [
+        { t: 0.0, d: 0.11, f0: 523.25, wave: 'triangle', amp: 0.85, decay: 2.6 },
+        { t: 0.07, d: 0.11, f0: 659.25, wave: 'triangle', amp: 0.85, decay: 2.6 },
+        { t: 0.14, d: 0.22, f0: 987.77, wave: 'square', amp: 0.82, decay: 2.5 },
+      ],
+      0.38
+    );
+
+    // 6. Trap triggered alarm (urgent square spring)
+    this.wavCache.trap_trigger = synthSegmentsToWavUrl(
+      [
+        { t: 0.0, d: 0.08, f0: 880, f1: 520, wave: 'square', amp: 0.88, decay: 2.2 },
+        { t: 0.07, d: 0.08, f0: 660, f1: 420, wave: 'square', amp: 0.88, decay: 2.2 },
+        { t: 0.14, d: 0.14, f0: 1046, f1: 580, wave: 'square', amp: 0.9, decay: 2.4 },
+      ],
+      0.3
+    );
+
+    // 7. Explosion / Petasan Kaget (gritty noise + punchy mid-low thump audible on small mono speakers)
+    this.wavCache.explosion = synthSegmentsToWavUrl(
+      [
+        { t: 0.0, d: 0.38, f0: 0, wave: 'noise', amp: 0.85, decay: 3.4 },
+        { t: 0.0, d: 0.26, f0: 440, f1: 160, wave: 'square', amp: 0.85, decay: 3.2 },
+        { t: 0.06, d: 0.34, f0: 360, f1: 120, wave: 'triangle', amp: 0.9, decay: 2.8 },
+      ],
+      0.42
+    );
+
+    // 8. Scold / Omelan Tetangga (comic chattering descending square waves)
+    this.wavCache.scold = synthSegmentsToWavUrl(
+      [
+        { t: 0.0, d: 0.08, f0: 540, f1: 450, wave: 'square', amp: 0.82, decay: 2.0 },
+        { t: 0.09, d: 0.08, f0: 460, f1: 380, wave: 'square', amp: 0.82, decay: 2.0 },
+        { t: 0.18, d: 0.08, f0: 580, f1: 470, wave: 'square', amp: 0.84, decay: 2.0 },
+        { t: 0.27, d: 0.09, f0: 430, f1: 350, wave: 'square', amp: 0.82, decay: 2.2 },
+      ],
+      0.38
+    );
+
+    // 9. Sticky glue boing
+    this.wavCache.sticky = synthSegmentsToWavUrl(
+      [
+        { t: 0.0, d: 0.12, f0: 360, f1: 820, wave: 'triangle', amp: 0.88, decay: 1.5 },
+        { t: 0.12, d: 0.16, f0: 820, f1: 360, wave: 'triangle', amp: 0.85, decay: 2.6 },
+      ],
+      0.3
+    );
+
+    // 10. Place trap
+    this.wavCache.trap_place = synthSegmentsToWavUrl(
+      [{ t: 0.0, d: 0.16, f0: 400, f1: 860, wave: 'triangle', amp: 0.86, decay: 2.4 }],
+      0.18
+    );
+
+    // 11. Throw prop whoosh
+    this.wavCache.whoosh = synthSegmentsToWavUrl(
+      [{ t: 0.0, d: 0.18, f0: 380, f1: 980, wave: 'triangle', amp: 0.84, decay: 2.2 }],
+      0.2
+    );
+
+    // 12. Prop impacts
+    this.wavCache.impact_bunga = synthSegmentsToWavUrl(
+      [
+        { t: 0.0, d: 0.09, f0: 659, wave: 'triangle', amp: 0.85, decay: 2.4 },
+        { t: 0.06, d: 0.09, f0: 880, wave: 'triangle', amp: 0.85, decay: 2.4 },
+        { t: 0.12, d: 0.18, f0: 1175, wave: 'triangle', amp: 0.88, decay: 2.5 },
+      ],
+      0.32
+    );
+
+    this.wavCache.impact_kado = synthSegmentsToWavUrl(
+      [
+        { t: 0.0, d: 0.09, f0: 523, wave: 'triangle', amp: 0.85, decay: 2.4 },
+        { t: 0.06, d: 0.09, f0: 784, wave: 'triangle', amp: 0.85, decay: 2.4 },
+        { t: 0.12, d: 0.2, f0: 1046, wave: 'square', amp: 0.82, decay: 2.4 },
+      ],
+      0.34
+    );
+
+    this.wavCache.impact_sendal = synthSegmentsToWavUrl(
+      [
+        { t: 0.0, d: 0.1, f0: 0, wave: 'noise', amp: 0.85, decay: 4.5 },
+        { t: 0.0, d: 0.14, f0: 620, f1: 240, wave: 'square', amp: 0.9, decay: 3.5 },
+      ],
+      0.16
+    );
+
+    this.wavCache.impact_durian = synthSegmentsToWavUrl(
+      [
+        { t: 0.0, d: 0.14, f0: 0, wave: 'noise', amp: 0.78, decay: 3.8 },
+        { t: 0.0, d: 0.22, f0: 430, f1: 190, wave: 'square', amp: 0.88, decay: 3.0 },
+      ],
+      0.24
+    );
+
+    // 13. Laugh / Surprise card
+    this.wavCache.surprise = synthSegmentsToWavUrl(
+      [
+        { t: 0.0, d: 0.09, f0: 523.25, wave: 'triangle', amp: 0.85, decay: 2.4 },
+        { t: 0.07, d: 0.09, f0: 659.25, wave: 'triangle', amp: 0.85, decay: 2.4 },
+        { t: 0.14, d: 0.09, f0: 783.99, wave: 'triangle', amp: 0.85, decay: 2.4 },
+        { t: 0.21, d: 0.22, f0: 1046.5, wave: 'square', amp: 0.84, decay: 2.5 },
+      ],
+      0.45
+    );
+
+    // 14. Victory fanfare
+    this.wavCache.victory = synthSegmentsToWavUrl(
+      [
+        { t: 0.0, d: 0.14, f0: 523.25, wave: 'triangle', amp: 0.88, decay: 2.0 },
+        { t: 0.13, d: 0.14, f0: 659.25, wave: 'triangle', amp: 0.88, decay: 2.0 },
+        { t: 0.26, d: 0.14, f0: 783.99, wave: 'triangle', amp: 0.88, decay: 2.0 },
+        { t: 0.39, d: 0.48, f0: 1046.5, wave: 'square', amp: 0.86, decay: 1.8 },
+      ],
+      0.9
+    );
+  }
+
+  private playWavUrl(wavUrl: string | undefined, volume = 1.0) {
+    if (this.muted || !wavUrl || typeof Audio === 'undefined') return;
+    try {
+      const snd = new Audio(wavUrl);
+      snd.volume = Math.max(0, Math.min(1, volume));
+      const p = snd.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {});
+      }
+    } catch {
+      // Ignore playback errors before gesture or if interrupted
+    }
+  }
+
+  private playSfxKey(key: SfxKey) {
+    if (this.muted) return;
+    this.ensureWavBank();
+    this.playWavUrl(this.wavCache[key], 1.0);
   }
 
   /**
-   * Initialize (lazily on user gesture), resume, and play a 1-sample silent buffer
-   * to permanently unlock iOS Safari & Android Chrome Web Audio hardware.
+   * Pre-builds WAV buffers and unlocks HTML5 <audio> playback on user touch/click.
    */
-  public async unlockAudio(): Promise<AudioContext | null> {
-    const ctx = this.createOrGetGlobalContext();
-    if (!ctx) return null;
+  public unlockAudio(playConfirmTone = false): void {
+    if (typeof window === 'undefined' || typeof Audio === 'undefined') return;
+    this.ensureWavBank();
 
-    let resumePromise: Promise<void> | null = null;
-    if (
-      ctx.state === 'suspended' ||
-      (ctx.state as string) === 'interrupted'
-    ) {
-      resumePromise = ctx.resume();
-    }
-
-    if (!silentBufferUnlocked) {
-      playSilentUnlockBuffer(ctx);
-    }
-
-    if (resumePromise) {
+    if (playConfirmTone && !this.muted) {
+      this.playWavUrl(this.wavCache.confirm, 1.0);
+      this.unlocked = true;
+    } else if (!this.unlocked && this.silentWavUrl) {
       try {
-        await resumePromise;
+        const silent = new Audio(this.silentWavUrl);
+        silent.volume = 0.01;
+        const p = silent.play();
+        if (p && typeof p.then === 'function') {
+          p.then(() => {
+            this.unlocked = true;
+          }).catch(() => {});
+        } else {
+          this.unlocked = true;
+        }
       } catch {
-        return null;
+        // ignore
       }
     }
 
-    if (ctx.state === 'running' && !silentBufferUnlocked) {
-      playSilentUnlockBuffer(ctx);
+    // If BGM was requested earlier (e.g. guest joined online room) and now user tapped, start BGM
+    if (this.bgmPlaying && !this.muted) {
+      this.ensureAndPlayBgmElement();
     }
-
-    return ctx;
   }
 
   /**
-   * Called explicitly on primary Lobby CTA buttons (Mulai Permainan, Buat Room, Gabung Room, Uji Suara).
-   * Unlocks AudioContext synchronously in the gesture and plays a short confirmation chime.
+   * Called on "Aktifkan & Tes Suara" and primary Lobby CTA buttons.
+   * Pre-unlocks all WAV audio objects and plays the bright "Ting-Tung!" chime at volume = 1.0.
    */
-  public async unlockAndConfirm(): Promise<void> {
-    const ctx = await this.unlockAudio();
-    if (!ctx || this.muted) return;
-    await this.playConfirm();
+  public unlockAndConfirm(): void {
+    this.unlockAudio(true);
   }
 
   public isUnlocked(): boolean {
-    return Boolean(globalAudioCtx && globalAudioCtx.state === 'running');
+    return this.unlocked;
   }
 
-  /**
-   * Ensures AudioContext is resumed before playing any sound effect.
-   */
-  private async getReadyCtx(): Promise<AudioContext | null> {
-    if (this.muted || typeof window === 'undefined') return null;
-    const audioCtx = this.createOrGetGlobalContext();
-    if (!audioCtx) return null;
-
-    if (
-      audioCtx.state === 'suspended' ||
-      (audioCtx.state as string) === 'interrupted'
-    ) {
-      try {
-        await audioCtx.resume();
-      } catch {
-        return null;
+  private ensureAndPlayBgmElement() {
+    if (this.muted || !this.bgmPlaying || typeof Audio === 'undefined') return;
+    if (!this.bgmWavUrl) {
+      this.bgmWavUrl = buildBgmWavDataUrl();
+    }
+    if (!this.bgmAudio) {
+      this.bgmAudio = new Audio(this.bgmWavUrl);
+      this.bgmAudio.loop = true;
+      this.bgmAudio.volume = 0.28;
+    }
+    if (this.bgmAudio.paused) {
+      const p = this.bgmAudio.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {});
       }
     }
-
-    if (!silentBufferUnlocked) {
-      playSilentUnlockBuffer(audioCtx);
-    }
-
-    return audioCtx;
   }
 
   public setMuted(mute: boolean) {
     this.muted = mute;
     if (mute) {
-      this.stopBgmLoopOnly();
+      if (this.bgmAudio && !this.bgmAudio.paused) {
+        this.bgmAudio.pause();
+      }
     } else if (this.bgmPlaying) {
-      this.startBgmLoop();
+      this.ensureAndPlayBgmElement();
     }
   }
 
-  // Cheerful, cozy cartoon family game BGM loop (pentatonic marimba + light bass)
   public startBgm() {
     this.bgmPlaying = true;
     if (!this.muted) {
-      this.startBgmLoop();
+      this.ensureAndPlayBgmElement();
     }
   }
 
   public stopBgm() {
     this.bgmPlaying = false;
-    this.stopBgmLoopOnly();
-  }
-
-  private stopBgmLoopOnly() {
-    if (this.bgmTimer !== null) {
-      window.clearInterval(this.bgmTimer);
-      this.bgmTimer = null;
+    if (this.bgmAudio) {
+      this.bgmAudio.pause();
+      this.bgmAudio.currentTime = 0;
     }
   }
 
-  private startBgmLoop() {
-    this.stopBgmLoopOnly();
-    // C major playful bouncy 16-step melody (Hz, 0 = rest)
-    const melody = [
-      523.25, 0, 659.25, 783.99,
-      659.25, 0, 587.33, 523.25,
-      440.0, 523.25, 659.25, 0,
-      587.33, 0, 392.0, 0,
-      523.25, 0, 659.25, 880.0,
-      783.99, 0, 659.25, 587.33,
-      523.25, 587.33, 659.25, 523.25,
-      392.0, 440.0, 523.25, 0,
-    ];
-    const bass = [
-      130.81, 0, 196.0, 0,
-      130.81, 0, 196.0, 0,
-      110.0, 0, 164.81, 0,
-      98.0, 0, 146.83, 0,
-      130.81, 0, 196.0, 0,
-      174.61, 0, 130.81, 0,
-      146.83, 0, 196.0, 0,
-      130.81, 0, 196.0, 0,
-    ];
-
-    this.bgmTimer = window.setInterval(() => {
-      if (this.muted || !this.bgmPlaying) return;
-      // Only play BGM once AudioContext has been unlocked by a user gesture
-      const ctx = globalAudioCtx;
-      if (!ctx || ctx.state !== 'running') return;
-
-      const idx = this.bgmStep % melody.length;
-      this.bgmStep++;
-      const now = ctx.currentTime;
-
-      const melFreq = melody[idx];
-      if (melFreq > 0) {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(melFreq, now);
-        gain.gain.setValueAtTime(0.001, now);
-        gain.gain.linearRampToValueAtTime(0.045, now + 0.015);
-        gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.21);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.22);
-      }
-
-      const bassFreq = bass[idx];
-      if (bassFreq > 0) {
-        const oscB = ctx.createOscillator();
-        const gainB = ctx.createGain();
-        oscB.type = 'triangle';
-        oscB.frequency.setValueAtTime(bassFreq, now);
-        gainB.gain.setValueAtTime(0.001, now);
-        gainB.gain.linearRampToValueAtTime(0.034, now + 0.015);
-        gainB.gain.exponentialRampToValueAtTime(0.0008, now + 0.23);
-        oscB.connect(gainB);
-        gainB.connect(ctx.destination);
-        oscB.start(now);
-        oscB.stop(now + 0.24);
-      }
-    }, 230);
+  public playConfirm() {
+    this.playSfxKey('confirm');
   }
 
-  public async playConfirm() {
-    const ctx = await this.getReadyCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    [587.33, 880.0].forEach((freq, idx) => {
-      const t = now + idx * 0.06;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, t);
-      gain.gain.setValueAtTime(0.22, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + 0.17);
-    });
+  public playDiceRoll() {
+    this.playSfxKey('dice');
   }
 
-  public async playDiceRoll() {
-    const ctx = await this.getReadyCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    for (let i = 0; i < 6; i++) {
-      const t = now + i * 0.065;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(240 + Math.random() * 260, t);
-      osc.frequency.exponentialRampToValueAtTime(110, t + 0.045);
-      gain.gain.setValueAtTime(0.2, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + 0.055);
-    }
+  public playStep() {
+    this.playSfxKey('step');
   }
 
-  public async playStep() {
-    const ctx = await this.getReadyCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(340, now);
-    osc.frequency.exponentialRampToValueAtTime(160, now + 0.07);
-    gain.gain.setValueAtTime(0.22, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.08);
+  public playCoin() {
+    this.playSfxKey('coin');
   }
 
-  public async playCoin() {
-    const ctx = await this.getReadyCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const notes = [987.77, 1318.51];
-    notes.forEach((freq, idx) => {
-      const t = now + idx * 0.08;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, t);
-      gain.gain.setValueAtTime(0.22, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + 0.25);
-    });
+  public playBuy() {
+    this.playSfxKey('buy');
   }
 
-  public async playBuy() {
-    const ctx = await this.getReadyCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    [523.25, 659.25, 783.99].forEach((freq, idx) => {
-      const t = now + idx * 0.055;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, t);
-      gain.gain.setValueAtTime(0.2, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + 0.23);
-    });
+  public playTrapTrigger() {
+    this.playSfxKey('trap_trigger');
   }
 
-  // Distinct alarm/spring SFX whenever ANY trap tile is stepped on
-  public async playTrapTrigger() {
-    const ctx = await this.getReadyCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const tones = [740, 520, 880];
-    tones.forEach((freq, i) => {
-      const t = now + i * 0.05;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(freq, t);
-      osc.frequency.exponentialRampToValueAtTime(freq * 0.65, t + 0.06);
-      gain.gain.setValueAtTime(0.15, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + 0.07);
-    });
+  public playExplosion() {
+    this.playSfxKey('explosion');
   }
 
-  public async playExplosion() {
-    const ctx = await this.getReadyCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const bufferSize = ctx.sampleRate * 0.45;
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] =
-        (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.12));
-    }
-    const noise = ctx.createBufferSource();
-    noise.buffer = buffer;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(900, now);
-    filter.frequency.exponentialRampToValueAtTime(85, now + 0.4);
-
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.48, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
-
-    noise.connect(filter);
-    filter.connect(gain);
-    gain.connect(ctx.destination);
-    noise.start(now);
-
-    const sub = ctx.createOscillator();
-    const subGain = ctx.createGain();
-    sub.type = 'sine';
-    sub.frequency.setValueAtTime(140, now);
-    sub.frequency.exponentialRampToValueAtTime(38, now + 0.3);
-    subGain.gain.setValueAtTime(0.4, now);
-    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
-    sub.connect(subGain);
-    subGain.connect(ctx.destination);
-    sub.start(now);
-    sub.stop(now + 0.33);
+  public playScold() {
+    this.playSfxKey('scold');
   }
 
-  public async playScold() {
-    const ctx = await this.getReadyCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const freqs = [420, 360, 440, 320, 260];
-    freqs.forEach((f, idx) => {
-      const t = now + idx * 0.085;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(f, t);
-      osc.frequency.linearRampToValueAtTime(f * 0.84, t + 0.07);
-      gain.gain.setValueAtTime(0.13, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + 0.085);
-    });
+  public playSticky() {
+    this.playSfxKey('sticky');
   }
 
-  public async playSticky() {
-    const ctx = await this.getReadyCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(190, now);
-    osc.frequency.exponentialRampToValueAtTime(520, now + 0.11);
-    osc.frequency.exponentialRampToValueAtTime(150, now + 0.25);
-    gain.gain.setValueAtTime(0.24, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.27);
+  public playTrapPlace() {
+    this.playSfxKey('trap_place');
   }
 
-  public async playTrapPlace() {
-    const ctx = await this.getReadyCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(280, now);
-    osc.frequency.exponentialRampToValueAtTime(620, now + 0.12);
-    gain.gain.setValueAtTime(0.2, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.14);
+  public playThrowWhoosh() {
+    this.playSfxKey('whoosh');
   }
 
-  public async playThrowWhoosh() {
-    const ctx = await this.getReadyCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(220, now);
-    osc.frequency.exponentialRampToValueAtTime(680, now + 0.16);
-    gain.gain.setValueAtTime(0.2, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.19);
+  public playPropImpact(prop: ThrowablePropType) {
+    if (prop === 'bunga') this.playSfxKey('impact_bunga');
+    else if (prop === 'kado') this.playSfxKey('impact_kado');
+    else if (prop === 'sendal') this.playSfxKey('impact_sendal');
+    else this.playSfxKey('impact_durian');
   }
 
-  public async playPropImpact(prop: ThrowablePropType) {
-    const ctx = await this.getReadyCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-
-    if (prop === 'bunga' || prop === 'kado') {
-      const notes =
-        prop === 'bunga' ? [659.25, 783.99, 987.77] : [523.25, 659.25, 1046.5];
-      notes.forEach((f, i) => {
-        const t = now + i * 0.055;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(f, t);
-        gain.gain.setValueAtTime(0.2, t);
-        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(t);
-        osc.stop(t + 0.23);
-      });
-    } else if (prop === 'sendal') {
-      // Classic cartoon slap/whack!
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(380, now);
-      osc.frequency.exponentialRampToValueAtTime(75, now + 0.12);
-      gain.gain.setValueAtTime(0.32, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.15);
-    } else {
-      // Durian heavy spiky thud!
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(175, now);
-      osc.frequency.exponentialRampToValueAtTime(55, now + 0.22);
-      gain.gain.setValueAtTime(0.28, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.25);
-    }
+  public playLaughSurprise() {
+    this.playSfxKey('surprise');
   }
 
-  public async playLaughSurprise() {
-    const ctx = await this.getReadyCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
-      const t = now + i * 0.07;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, t);
-      gain.gain.setValueAtTime(0.2, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + 0.23);
-    });
-  }
-
-  public async playVictory() {
-    const ctx = await this.getReadyCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const melody = [
-      { f: 523.25, t: 0, d: 0.14 },
-      { f: 659.25, t: 0.13, d: 0.14 },
-      { f: 783.99, t: 0.26, d: 0.14 },
-      { f: 1046.5, t: 0.4, d: 0.48 },
-    ];
-    melody.forEach((n) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(n.f, now + n.t);
-      gain.gain.setValueAtTime(0.26, now + n.t);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + n.t + n.d);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + n.t);
-      osc.stop(now + n.t + n.d + 0.02);
-    });
+  public playVictory() {
+    this.playSfxKey('victory');
   }
 }
 

@@ -121,8 +121,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     soundEngine.isUnlocked()
   );
 
-  const handleTestSound = async () => {
-    await soundEngine.unlockAndConfirm();
+  const handleTestSound = () => {
+    soundEngine.unlockAndConfirm();
     setAudioTested(true);
   };
 
@@ -206,7 +206,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <div className="mt-3 flex justify-center">
             <button
               type="button"
-              onClick={() => void handleTestSound()}
+              onClick={handleTestSound}
               className={`cartoon-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer ${
                 audioTested
                   ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-900'
@@ -215,7 +215,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             >
               <Volume2 className="w-4 h-4 shrink-0" />
               <span>
-                {audioTested ? 'Suara Aktif ✓ (Uji Lagi)' : 'Uji / Aktifkan Suara'}
+                {audioTested ? 'Suara Aktif ✓ (Tes Lagi)' : 'Aktifkan & Tes Suara'}
               </span>
             </button>
           </div>
