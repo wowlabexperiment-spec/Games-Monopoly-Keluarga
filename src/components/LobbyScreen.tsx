@@ -848,6 +848,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             </div>
           </div>
         )}
+
+        {/* Developer Identity Footer */}
+        <footer className="mt-6 pt-3 border-t-2 border-[#EADBC4] text-center text-xs sm:text-sm font-bold text-[#6B5847]">
+          Pengembang Gim: <span className="text-[#2B2118] font-extrabold">Irham Halik</span>
+        </footer>
       </div>
     </div>
   );

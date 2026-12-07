@@ -506,6 +506,10 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
             <span>Lobby</span>
           </button>
         </div>
+
+        <div className="px-4 py-2 bg-[#FFF8EB] border-t border-[#EFE2CC] text-center text-[11px] font-bold text-[#6B5847] shrink-0">
+          Pengembang Gim: <span className="text-[#2B2118] font-extrabold">Irham Halik</span>
+        </div>
       </div>
     </div>
   );
