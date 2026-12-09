@@ -32,6 +32,7 @@ export interface SyncedGameState {
   trapsOnBoard: TrapOnBoard[];
   centerPot: number;
   dice: [number, number];
+  diceStepPopup: { playerId: number; steps: number } | null;
   isRolling: boolean;
   isAnimatingTurn: boolean;
   canRoll: boolean;

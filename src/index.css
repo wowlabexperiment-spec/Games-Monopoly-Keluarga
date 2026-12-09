@@ -212,3 +212,22 @@
 .animate-pawn-hit {
   animation: pawn-hit-wobble 0.45s ease-out;
 }
+
+@keyframes dice-step-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-dice-step-pop {
+  animation: dice-step-pop 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

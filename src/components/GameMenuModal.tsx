@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { BOARD_TILES, CHARACTER_LIST, TRAP_CATALOG } from '../data/gameData';
+import { BOARD_TILES, CHARACTER_LIST } from '../data/gameData';
 import {
   ChatMessage,
   Player,
   PropertyState,
-  TrapType,
 } from '../types/game';
 import { formatRupiah } from '../utils/format';
 import { PaperCutout } from './PaperCutout';
@@ -14,7 +13,6 @@ import {
   Users,
   BookOpen,
   MessageCircle,
-  ShieldAlert,
   Star,
   Banknote,
   Skull,
@@ -26,7 +24,7 @@ import {
   Wifi,
 } from 'lucide-react';
 
-export type GameMenuTab = 'traps' | 'chat' | 'players' | 'guide';
+export type GameMenuTab = 'chat' | 'players' | 'guide';
 
 interface GameMenuModalProps {
   open: boolean;
@@ -40,16 +38,11 @@ interface GameMenuModalProps {
   roomCode: string;
   isOnlineMode: boolean;
   localPlayerId: number | null;
-  isLocalTurn: boolean;
-  isAnimatingTurn: boolean;
-  canRoll: boolean;
-  placingTrapType: TrapType | null;
   muted: boolean;
   isFullscreen: boolean;
   supportsFullscreen: boolean;
   onClose: () => void;
   onTabChange: (tab: GameMenuTab) => void;
-  onStartPlaceTrap: (trapType: TrapType) => void;
   onSendChat: (senderId: number, text: string) => void;
   onToggleMute: () => void;
   onToggleFullscreen: () => void;
@@ -68,16 +61,11 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
   roomCode,
   isOnlineMode,
   localPlayerId,
-  isLocalTurn,
-  isAnimatingTurn,
-  canRoll,
-  placingTrapType,
   muted,
   isFullscreen,
   supportsFullscreen,
   onClose,
   onTabChange,
-  onStartPlaceTrap,
   onSendChat,
   onToggleMute,
   onToggleFullscreen,
@@ -140,25 +128,8 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
           </button>
         </div>
 
-        {/* Navigation Tabs (4 Core Sections) */}
-        <div className="px-[1.2cqw] py-[0.9cqh] bg-[#FFF8EB] border-b border-[#EFE2CC] grid grid-cols-4 gap-[0.7cqw] shrink-0">
-
-          <button
-            type="button"
-            onClick={() => selectTab('traps')}
-            className={`relative py-[0.8cqh] px-[0.4cqw] rounded-[0.8cqw] font-extrabold flex flex-col items-center justify-center gap-[0.35cqh] cursor-pointer transition-colors ${
-              activeTab === 'traps'
-                ? 'bg-rose-500 text-white shadow-sm'
-                : 'bg-white text-[#5C4B3B] hover:bg-amber-100'
-            }`}
-            style={{ fontSize: 'clamp(8px, 1cqw, 13px)' }}
-          >
-            <ShieldAlert className="w-[1.35cqw] h-[1.35cqw] min-w-[13px] min-h-[13px]" />
-            <span className="truncate max-w-full">
-              Perangkap ({currentPlayer?.traps.length || 0})
-            </span>
-          </button>
-
+        {/* Navigation Tabs (3 Core Sections: Live Chat, Pemain, Cara Main) */}
+        <div className="px-[1.2cqw] py-[0.9cqh] bg-[#FFF8EB] border-b border-[#EFE2CC] grid grid-cols-3 gap-[0.7cqw] shrink-0">
           <button
             type="button"
             onClick={() => selectTab('chat')}
@@ -207,85 +178,6 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
 
         {/* Scrollable Tab Body */}
         <div className="flex-1 min-h-0 overflow-y-auto p-[1.6cqw] space-y-[1.4cqh]">
-          {/* TAB 1: PASANG PERANGKAP */}
-          {activeTab === 'traps' && (
-            <div className="space-y-[1.2cqh]">
-              {!isLocalTurn ? (
-                <div
-                  className="p-[1.2cqw] rounded-[0.9cqw] bg-amber-100 border border-[#2B2118] font-bold text-center"
-                  style={{ fontSize: 'clamp(10px, 1.15cqw, 14px)' }}
-                >
-                  Giliran {currentPlayer?.name} sedang jalan. Perangkap hanya bisa dipasang saat giliranmu sebelum kocok dadu.
-                </div>
-              ) : !canRoll || isAnimatingTurn ? (
-                <div
-                  className="p-[1.2cqw] rounded-[0.9cqw] bg-amber-100 border border-[#2B2118] font-bold text-center"
-                  style={{ fontSize: 'clamp(10px, 1.15cqw, 14px)' }}
-                >
-                  Perangkap hanya dapat dipasang sebelum mengocok dadu.
-                </div>
-              ) : (currentPlayer?.traps.length || 0) === 0 ? (
-                <div
-                  className="p-[1.6cqw] rounded-[0.9cqw] bg-white border border-[#EADBC4] text-center text-[#5C4B3B]"
-                  style={{ fontSize: 'clamp(10px, 1.15cqw, 14px)' }}
-                >
-                  Tas perangkapmu sedang kosong (0/2). Beli di Toko Kelontong atau cari di Kartu Rezeki!
-                </div>
-              ) : (
-                <div className="space-y-[1cqh]">
-                  <p
-                    className="text-[#5C4B3B]"
-                    style={{ fontSize: 'clamp(10px, 1.15cqw, 14px)' }}
-                  >
-                    Pilih perangkap lalu klik petak jalan kosong di papan untuk memasangnya:
-                  </p>
-                  {currentPlayer?.traps.map((tType, idx) => {
-                    const meta = TRAP_CATALOG[tType];
-                    const isPlacing = placingTrapType === tType;
-                    return (
-                      <button
-                        key={`${tType}-${idx}`}
-                        type="button"
-                        onClick={() => {
-                          onStartPlaceTrap(tType);
-                          onClose();
-                        }}
-                        className={`cartoon-btn w-full p-[1cqw] rounded-[1.1cqw] flex items-center gap-[1cqw] text-left cursor-pointer ${
-                          isPlacing ? 'bg-amber-300' : 'bg-white hover:bg-amber-50'
-                        }`}
-                      >
-                        <div
-                          className="w-[4.4cqw] h-[4.4cqw] min-w-[36px] min-h-[36px] rounded-full border-[1.5px] border-[#2B2118] flex items-center justify-center p-[0.35cqw] shrink-0 overflow-hidden"
-                          style={{ backgroundColor: meta.badgeBg }}
-                        >
-                          <PaperCutout
-                            src={meta.spriteUrl}
-                            alt={meta.name}
-                            className="w-full h-full"
-                            withShadow={false}
-                          />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div
-                            className="font-bold"
-                            style={{ fontSize: 'clamp(11px, 1.25cqw, 16px)' }}
-                          >
-                            {meta.name}
-                          </div>
-                          <div
-                            className="text-[#5C4B3B]"
-                            style={{ fontSize: 'clamp(9px, 1.05cqw, 13px)' }}
-                          >
-                            {meta.effectText}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
 
           {/* TAB 3: LIVE CHAT & REAKSI */}
           {activeTab === 'chat' && (
@@ -461,8 +353,11 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
 
               <div className="rounded-[0.9cqw] p-[1cqw] bg-rose-50 border border-rose-200">
                 <div className="font-display font-bold text-[#2B2118] mb-[0.4cqh]">
-                  💣 Perangkap Jalan
+                  💣 Perangkap Jalan (Aktif Kapan Saja!)
                 </div>
+                <p className="mb-[0.35cqh]">
+                  Tekan tombol <strong>💣 Perangkap</strong> di sebelah kiri <strong>Kocok Dadu</strong> kapan saja tanpa menunggu giliran untuk memasang jebakan di petak kosong!
+                </p>
                 <ul className="space-y-[0.3cqh] pl-[1.2cqw] list-disc">
                   <li>
                     <em>Lem Lengket:</em> Lewat 1 giliran.

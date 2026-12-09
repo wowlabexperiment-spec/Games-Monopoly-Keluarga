@@ -54,6 +54,7 @@ export interface Player {
   skipTurns: number; // From Lem Lengket
   scoldedRounds: number; // From Omelan Tetangga (1 full round)
   traps: TrapType[];
+  collectedCards: CardDefinition[];
   bankrupt: boolean;
   isWalking: boolean;
 }
@@ -102,6 +103,7 @@ export type ActiveModal =
       detail: string;
     }
   | { type: 'tile_inspect'; tileId: number }
+  | { type: 'card_inspect'; card: CardDefinition; playerId: number }
   | null;
 
 export type GamePhase = 'LOBBY' | 'PLAYING' | 'GAME_OVER';

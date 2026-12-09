@@ -122,6 +122,10 @@ export default function App() {
   const [trapsOnBoard, setTrapsOnBoard] = useState<TrapOnBoard[]>([]);
   const [centerPot, setCenterPot] = useState<number>(0);
   const [dice, setDice] = useState<[number, number]>([1, 1]);
+  const [diceStepPopup, setDiceStepPopup] = useState<{
+    playerId: number;
+    steps: number;
+  } | null>(null);
   const [isRolling, setIsRolling] = useState<boolean>(false);
   const [isAnimatingTurn, setIsAnimatingTurn] = useState<boolean>(false);
   const [canRoll, setCanRoll] = useState<boolean>(true);
@@ -449,12 +453,16 @@ export default function App() {
       trapsOnBoard,
       centerPot,
       dice,
+      diceStepPopup,
       isRolling,
       isAnimatingTurn,
       canRoll,
       doublesCount,
       activeModal:
-        activeModal && activeModal.type === 'tile_inspect' ? null : activeModal,
+        activeModal &&
+        (activeModal.type === 'tile_inspect' || activeModal.type === 'card_inspect')
+          ? null
+          : activeModal,
       logs,
       chatMessages,
       turnStatusText,
@@ -471,6 +479,7 @@ export default function App() {
     trapsOnBoard,
     centerPot,
     dice,
+    diceStepPopup,
     isRolling,
     isAnimatingTurn,
     canRoll,
@@ -725,6 +734,7 @@ export default function App() {
           skipTurns: 0,
           scoldedRounds: 0,
           traps: [TRAP_TYPES[idx % TRAP_TYPES.length]],
+          collectedCards: [],
           bankrupt: false,
           isWalking: false,
         };
@@ -751,6 +761,7 @@ export default function App() {
       setCenterPot(0);
       setCurrentPlayerIndex(0);
       setDice([1, 1]);
+      setDiceStepPopup(null);
       setIsRolling(false);
       setIsAnimatingTurn(false);
       setCanRoll(true);
@@ -853,7 +864,6 @@ export default function App() {
     setDoublesCount(0);
     setDoublesPending(false);
     setCanRoll(true);
-    setPlacingTrapType(null);
     setIsAnimatingTurn(false);
     setTurnStatusText(`Giliran ${playersRef.current[nextIdx]?.name ?? ''} Jalan!`);
   }, [addLog, checkWinnerOrBankrupt, emitSfx]);
@@ -1236,11 +1246,11 @@ export default function App() {
     }
 
     const sessionId = gameSessionIdRef.current;
-    setPlacingTrapType(null);
     canRollRef.current = false;
     isAnimatingTurnRef.current = true;
     setCanRoll(false);
     setIsAnimatingTurn(true);
+    setDiceStepPopup(null);
     setIsRolling(true);
     setTurnStatusText(`${player.name} sedang mengocok dadu...`);
     emitSfx('dice');
@@ -1262,6 +1272,14 @@ export default function App() {
     setDice([d1, d2]);
     setIsRolling(false);
 
+    const showDiceStepsThenWalk = async () => {
+      setDiceStepPopup({ playerId: player.id, steps: total });
+      await sleep(750);
+      if (gameSessionIdRef.current !== sessionId) return null;
+      setDiceStepPopup(null);
+      return walkSteps(player.id, total, 1);
+    };
+
     if (player.inJail) {
       if (isDoubles) {
         emitSfx('coin');
@@ -1274,8 +1292,8 @@ export default function App() {
           `Mantap! ${player.name} lempar dadu kembar (${d1} & ${d2}) dan bebas dari Cuci Piring!`,
           'good'
         );
-        const landingPos = await walkSteps(player.id, total, 1);
-        if (gameSessionIdRef.current !== sessionId) return;
+        const landingPos = await showDiceStepsThenWalk();
+        if (landingPos === null || gameSessionIdRef.current !== sessionId) return;
         await checkTrapAndResolve(player.id, landingPos);
       } else {
         const nextJailTurns = player.jailTurns + 1;
@@ -1299,8 +1317,8 @@ export default function App() {
             return;
           }
           setTurnStatusText(`${player.name} bayar denda & jalan ${total} petak...`);
-          const landingPos = await walkSteps(player.id, total, 1);
-          if (gameSessionIdRef.current !== sessionId) return;
+          const landingPos = await showDiceStepsThenWalk();
+          if (landingPos === null || gameSessionIdRef.current !== sessionId) return;
           await checkTrapAndResolve(player.id, landingPos);
         } else {
           emitSfx('scold');
@@ -1359,8 +1377,8 @@ export default function App() {
       );
     }
 
-    const landingPos = await walkSteps(player.id, total, 1);
-    if (gameSessionIdRef.current !== sessionId) return;
+    const landingPos = await showDiceStepsThenWalk();
+    if (landingPos === null || gameSessionIdRef.current !== sessionId) return;
     await checkTrapAndResolve(player.id, landingPos);
   }, [
     addLog,
@@ -1474,6 +1492,14 @@ export default function App() {
       finishTurnStep();
       return;
     }
+
+    // Save Drama / Rezeki card to player's collected card rack
+    playersRef.current = playersRef.current.map((p) =>
+      p.id === playerId
+        ? { ...p, collectedCards: [card, ...(p.collectedCards || [])] }
+        : p
+    );
+    setPlayers(playersRef.current);
 
     if (card.effectType === 'money' && card.amount) {
       emitSfx('coin');
@@ -1756,6 +1782,10 @@ export default function App() {
         executeSendChat(playerId, payload.text);
         return;
       }
+      if (payload.action === 'PLACE_TRAP') {
+        executePlaceTrap(playerId, payload.trapType, payload.tileId);
+        return;
+      }
 
       const activePlayer = playersRef.current[currentPlayerIndexRef.current];
       if (!activePlayer || activePlayer.id !== playerId) return;
@@ -1784,9 +1814,6 @@ export default function App() {
           break;
         case 'CLOSE_MODAL':
           executeCloseModal();
-          break;
-        case 'PLACE_TRAP':
-          executePlaceTrap(playerId, payload.trapType, payload.tileId);
           break;
       }
     },
@@ -2159,6 +2186,7 @@ export default function App() {
             setTrapsOnBoard(s.trapsOnBoard);
             setCenterPot(s.centerPot);
             setDice(s.dice);
+            setDiceStepPopup(s.diceStepPopup ?? null);
             setIsRolling(s.isRolling);
             setIsAnimatingTurn(s.isAnimatingTurn);
             setCanRoll(s.canRoll);
@@ -2180,7 +2208,10 @@ export default function App() {
 
             if (s.activeModal !== null) {
               setActiveModal(s.activeModal);
-            } else if (activeModalRef.current?.type !== 'tile_inspect') {
+            } else if (
+              activeModalRef.current?.type !== 'tile_inspect' &&
+              activeModalRef.current?.type !== 'card_inspect'
+            ) {
               setActiveModal(null);
             }
           } else if (packet.type === 'GAME_EVENT') {
@@ -2375,7 +2406,10 @@ export default function App() {
   };
 
   const handleCloseModal = () => {
-    if (activeModal?.type === 'tile_inspect') {
+    if (
+      activeModal?.type === 'tile_inspect' ||
+      activeModal?.type === 'card_inspect'
+    ) {
       setActiveModal(null);
       return;
     }
@@ -2388,12 +2422,23 @@ export default function App() {
   };
 
   const handleStartPlaceTrap = (trapType: TrapType) => {
-    if (!isLocalTurn) return;
     setPlacingTrapType((prev) => (prev === trapType ? null : trapType));
   };
 
+  const handleInspectTile = (tile: TileDefinition) => {
+    if (!activeModal || activeModal.type === 'tile_inspect' || activeModal.type === 'card_inspect') {
+      setActiveModal({ type: 'tile_inspect', tileId: tile.id });
+    }
+  };
+
+  const handleInspectCard = (card: CardDefinition, playerId: number) => {
+    if (!activeModal || activeModal.type === 'tile_inspect' || activeModal.type === 'card_inspect') {
+      setActiveModal({ type: 'card_inspect', card, playerId });
+    }
+  };
+
   const handleTileClick = (tile: TileDefinition) => {
-    if (placingTrapType && isLocalTurn) {
+    if (placingTrapType) {
       const isCorner =
         tile.kind === 'start' ||
         tile.kind === 'jail' ||
@@ -2415,9 +2460,12 @@ export default function App() {
         return;
       }
 
-      const curr = playersRef.current[currentPlayerIndexRef.current];
-      if (curr) {
-        executePlaceTrap(curr.id, placingTrapType, tile.id);
+      const placerId =
+        onlineState.role !== null
+          ? onlineState.localPlayerId
+          : playersRef.current[currentPlayerIndexRef.current]?.id ?? null;
+      if (placerId !== null) {
+        executePlaceTrap(placerId, placingTrapType, tile.id);
       }
       return;
     }
@@ -2540,11 +2588,10 @@ export default function App() {
               trapsOnBoard={trapsOnBoard}
               centerPot={centerPot}
               dice={dice}
+              diceStepPopup={diceStepPopup}
               isRolling={isRolling}
               isAnimatingTurn={isAnimatingTurn}
               canRoll={canRoll}
-              doublesCount={doublesCount}
-              turnStatusText={turnStatusText}
               isOnlineMode={isOnlineMode}
               localPlayerId={onlineState.localPlayerId}
               isLocalTurn={isLocalTurn}
@@ -2557,13 +2604,16 @@ export default function App() {
               onRollDice={handleRollDice}
               onPayJailFine={handlePayJailFine}
               onTileClick={handleTileClick}
+              onInspectTile={handleInspectTile}
+              onInspectCard={handleInspectCard}
+              onStartPlaceTrap={handleStartPlaceTrap}
               onCancelTrapMode={() => setPlacingTrapType(null)}
               onThrowProp={handleThrowProp}
             />
 
             <ThrowPropsOverlay flyingThrows={flyingThrows} />
 
-            {/* Unified Menu Drawer/Modal (Perangkap, Live Chat, Pemain, Cara Main, Suara, Lobby) */}
+            {/* Unified Menu Drawer/Modal (Live Chat, Pemain, Cara Main, Suara, Lobby) */}
             <GameMenuModal
               open={menuOpen}
               initialTab={menuTab}
@@ -2576,10 +2626,6 @@ export default function App() {
               roomCode={onlineState.roomCode}
               isOnlineMode={isOnlineMode}
               localPlayerId={onlineState.localPlayerId}
-              isLocalTurn={isLocalTurn}
-              isAnimatingTurn={isAnimatingTurn}
-              canRoll={canRoll}
-              placingTrapType={placingTrapType}
               muted={muted}
               isFullscreen={isFullscreen}
               supportsFullscreen={supportsFullscreen}
@@ -2590,7 +2636,6 @@ export default function App() {
                   setUnreadChatCount(0);
                 }
               }}
-              onStartPlaceTrap={handleStartPlaceTrap}
               onSendChat={handleSendChat}
               onToggleMute={() => setMuted((m) => !m)}
               onToggleFullscreen={() => void toggleFullscreen()}

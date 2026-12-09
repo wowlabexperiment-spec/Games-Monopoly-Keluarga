@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ASSETS, BOARD_TILES, CHARACTER_LIST, TRAP_CATALOG } from '../data/gameData';
 import {
+  CardDefinition,
   FloatingDelta,
   Player,
   PropertyState,
@@ -21,7 +22,6 @@ import {
   KeyRound,
   Lock,
   Menu,
-  Banknote,
 } from 'lucide-react';
 
 interface GameBoardProps {
@@ -32,11 +32,10 @@ interface GameBoardProps {
   trapsOnBoard: TrapOnBoard[];
   centerPot: number;
   dice: [number, number];
+  diceStepPopup: { playerId: number; steps: number } | null;
   isRolling: boolean;
   isAnimatingTurn: boolean;
   canRoll: boolean;
-  doublesCount: number;
-  turnStatusText: string;
   isOnlineMode: boolean;
   localPlayerId: number | null;
   isLocalTurn: boolean;
@@ -49,6 +48,9 @@ interface GameBoardProps {
   onRollDice: () => void;
   onPayJailFine: () => void;
   onTileClick: (tile: TileDefinition) => void;
+  onInspectTile: (tile: TileDefinition) => void;
+  onInspectCard: (card: CardDefinition, playerId: number) => void;
+  onStartPlaceTrap: (trapType: TrapType) => void;
   onCancelTrapMode: () => void;
   onThrowProp: (
     fromPlayerId: number,
@@ -147,11 +149,10 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   trapsOnBoard,
   centerPot,
   dice,
+  diceStepPopup,
   isRolling,
   isAnimatingTurn,
   canRoll,
-  doublesCount,
-  turnStatusText,
   isOnlineMode,
   localPlayerId,
   isLocalTurn,
@@ -164,11 +165,15 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   onRollDice,
   onPayJailFine,
   onTileClick,
+  onInspectTile,
+  onInspectCard,
+  onStartPlaceTrap,
   onCancelTrapMode,
   onThrowProp,
 }) => {
   const [boardImgFailed, setBoardImgFailed] = useState(false);
   const [throwPopupPlayerId, setThrowPopupPlayerId] = useState<number | null>(null);
+  const [trapPickerOpen, setTrapPickerOpen] = useState(false);
   const boardRef = useRef<HTMLDivElement | null>(null);
   const [boardSize, setBoardSize] = useState<{ width: number; height: number }>({
     width: 1280,
@@ -224,6 +229,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   useEffect(() => {
     if (placingTrapType) {
       setThrowPopupPlayerId(null);
+      setTrapPickerOpen(false);
     }
   }, [placingTrapType]);
 
@@ -238,20 +244,44 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   }, [activePlayers, throwPopupPlayerId, throwerId]);
 
   useEffect(() => {
-    if (throwPopupPlayerId === null) return;
+    if (throwPopupPlayerId === null && !trapPickerOpen) return;
     const handlePointerDownOutside = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
-      if (target.closest('[data-throw-popup]') || target.closest('[data-opponent-pawn]')) {
-        return;
+      if (
+        throwPopupPlayerId !== null &&
+        !target.closest('[data-throw-popup]') &&
+        !target.closest('[data-opponent-pawn]')
+      ) {
+        setThrowPopupPlayerId(null);
       }
-      setThrowPopupPlayerId(null);
+      if (
+        trapPickerOpen &&
+        !target.closest('[data-trap-picker]') &&
+        !target.closest('[data-trap-trigger]')
+      ) {
+        setTrapPickerOpen(false);
+      }
     };
     document.addEventListener('pointerdown', handlePointerDownOutside, { passive: true });
     return () => {
       document.removeEventListener('pointerdown', handlePointerDownOutside);
     };
-  }, [throwPopupPlayerId]);
+  }, [throwPopupPlayerId, trapPickerOpen]);
+
+  const trapActor: Player | undefined = isOnlineMode
+    ? localPlayerObj
+    : currentPlayer && !currentPlayer.bankrupt
+    ? currentPlayer
+    : undefined;
+  const trapBag = trapActor?.traps ?? [];
+  const trapCount = trapBag.length;
+
+  useEffect(() => {
+    if (trapCount === 0) {
+      setTrapPickerOpen(false);
+    }
+  }, [trapCount]);
 
   const getPawnOffsetFactor = (player: Player) => {
     const sameTile = activePlayers.filter((p) => p.position === player.position);
@@ -588,77 +618,236 @@ export const GameBoard: React.FC<GameBoardProps> = ({
           </div>
         </div>
 
-        {/* RIGHT Courtyard: Active Turn Indicator, Saldo & Brief Status */}
-        {currentPlayer && (
-          <div
-            className="absolute z-22 flex flex-col items-end pointer-events-none"
-            style={{
-              right: '12%',
-              top: '46%',
-              width: '21.5%',
-              transform: 'translate3d(0, -50%, 0)',
-            }}
-          >
-            <div className="pointer-events-auto w-full bg-white/92 border-[0.16cqw] border-[#2B2118] shadow-[0_0.35cqh_0_#2B2118] rounded-[1.2cqw] px-[1.1cqw] py-[1cqh] flex flex-col gap-[0.5cqh]">
-              <div className="flex items-center justify-between gap-[0.4cqw] border-b border-[#2B2118]/15 pb-[0.45cqh]">
-                <div className="flex items-center gap-[0.45cqw] min-w-0">
+        {/* RIGHT Courtyard: Compact Clickable Mini Card Rack for Active Player */}
+        {currentPlayer &&
+          (() => {
+            const ownedAssets = BOARD_TILES.filter(
+              (t) => properties[t.id]?.ownerId === currentPlayer.id
+            );
+            const collectedCards = currentPlayer.collectedCards || [];
+            const totalCards = ownedAssets.length + collectedCards.length;
+
+            return (
+              <div
+                className="absolute z-22 flex flex-col items-end pointer-events-none"
+                style={{
+                  right: '11.8%',
+                  top: '44%',
+                  width: '24.5%',
+                  transform: 'translate3d(0, -50%, 0)',
+                }}
+              >
+                <div
+                  className="pointer-events-none inline-flex items-center gap-[0.35cqw] px-[0.65cqw] py-[0.24cqh] rounded-[0.55cqw] bg-white/88 border-[0.12cqw] border-[#2B2118] shadow-[0_0.2cqh_0_#2B2118] mb-[0.55cqh]"
+                  style={{ fontSize: '0.82cqw' }}
+                >
                   <span
-                    className="w-[0.9cqw] h-[0.9cqw] rounded-full border border-[#2B2118] shrink-0"
+                    className="w-[0.65cqw] h-[0.65cqw] rounded-full border border-[#2B2118] shrink-0"
                     style={{ backgroundColor: currentPlayer.color }}
                   />
-                  <span
-                    className="font-extrabold uppercase tracking-wide text-[#2B2118] truncate"
-                    style={{ fontSize: '0.95cqw' }}
-                  >
-                    Giliran {currentPlayer.name}
-                    {isOnlineMode && currentPlayer.id === localPlayerId
-                      ? ' (Kamu)'
-                      : ''}
+                  <span className="font-extrabold text-[#2B2118] truncate max-w-[16cqw]">
+                    Kartu {currentPlayer.name} ({totalCards})
                   </span>
                 </div>
-                {doublesCount > 0 && (
-                  <span
-                    className="font-extrabold text-orange-600 shrink-0"
-                    style={{ fontSize: '0.82cqw' }}
+
+                {totalCards === 0 ? (
+                  <div
+                    className="pointer-events-none px-[0.6cqw] py-[0.3cqh] rounded-[0.5cqw] bg-white/75 border border-[#2B2118]/30 font-bold text-[#6B5847]"
+                    style={{ fontSize: '0.76cqw' }}
                   >
-                    Kembar {doublesCount}x!
-                  </span>
+                    Belum ada kartu
+                  </div>
+                ) : (
+                  <div className="pointer-events-none w-full max-h-[34cqh] overflow-y-auto flex flex-wrap justify-end gap-[0.42cqw] py-[0.2cqh] pr-[0.1cqw]">
+                    {ownedAssets.map((tile) => {
+                      const lvl = properties[tile.id]?.level || 1;
+                      return (
+                        <button
+                          key={`mini-asset-${tile.id}`}
+                          type="button"
+                          onClick={() => onInspectTile(tile)}
+                          title={`${tile.name} (Lv.${lvl}) — Klik untuk detail`}
+                          className="pointer-events-auto w-[4.45cqw] aspect-[3/4] rounded-[0.45cqw] bg-[#FFFDF7] border-[0.13cqw] border-[#2B2118] shadow-[0_0.22cqh_0_#2B2118] overflow-hidden flex flex-col justify-between hover:scale-105 active:scale-95 transition-transform cursor-pointer shrink-0"
+                        >
+                          <div
+                            className="w-full h-[25%] flex items-center justify-center gap-[0.06cqw] border-b border-[#2B2118]/40 px-[0.1cqw]"
+                            style={{ backgroundColor: tile.colorHex || '#EF4444' }}
+                          >
+                            {Array.from({ length: lvl }).map((_, idx) => (
+                              <Star
+                                key={idx}
+                                className="w-[0.58cqw] h-[0.58cqw] text-yellow-200 fill-yellow-200 shrink-0"
+                              />
+                            ))}
+                          </div>
+                          <div className="flex-1 flex items-center justify-center leading-none">
+                            <span style={{ fontSize: '1.25cqw' }}>{tile.icon}</span>
+                          </div>
+                          <div
+                            className="w-full px-[0.2cqw] pb-[0.22cqh] text-center font-extrabold text-[#2B2118] truncate leading-none"
+                            style={{ fontSize: '0.55cqw' }}
+                          >
+                            {tile.shortName}
+                          </div>
+                        </button>
+                      );
+                    })}
+
+                    {collectedCards.map((card, idx) => {
+                      const isDrama = card.deck === 'drama';
+                      return (
+                        <button
+                          key={`mini-card-${card.id}-${idx}`}
+                          type="button"
+                          onClick={() => onInspectCard(card, currentPlayer.id)}
+                          title={`${card.title} — Klik untuk detail`}
+                          className="pointer-events-auto w-[4.45cqw] aspect-[3/4] rounded-[0.45cqw] bg-[#FFFDF7] border-[0.13cqw] border-[#2B2118] shadow-[0_0.22cqh_0_#2B2118] overflow-hidden flex flex-col justify-between hover:scale-105 active:scale-95 transition-transform cursor-pointer shrink-0"
+                        >
+                          <div
+                            className={`w-full h-[25%] flex items-center justify-center border-b border-[#2B2118]/40 font-extrabold text-white tracking-wide ${
+                              isDrama ? 'bg-orange-500' : 'bg-emerald-500'
+                            }`}
+                            style={{ fontSize: '0.48cqw' }}
+                          >
+                            {isDrama ? 'DRAMA' : 'REZEKI'}
+                          </div>
+                          <div className="flex-1 flex items-center justify-center leading-none">
+                            <span style={{ fontSize: '1.25cqw' }}>
+                              {isDrama ? '🎭' : '🎁'}
+                            </span>
+                          </div>
+                          <div
+                            className="w-full px-[0.2cqw] pb-[0.18cqh] text-center font-extrabold text-[#2B2118] line-clamp-2 leading-[1.05]"
+                            style={{ fontSize: '0.5cqw' }}
+                          >
+                            {card.title}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
+            );
+          })()}
 
-              <div
-                className="font-extrabold text-emerald-700 tabular-nums inline-flex items-center gap-[0.35cqw]"
-                style={{ fontSize: '1.05cqw' }}
-              >
-                <Banknote className="w-[1.15cqw] h-[1.15cqw] shrink-0" />
-                <span>{formatRupiah(currentPlayer.money)}</span>
-              </div>
-
-              <div
-                className="font-bold text-[#4A3B2C] leading-snug line-clamp-2"
-                style={{ fontSize: '0.95cqw' }}
-              >
-                {turnStatusText || `Giliran ${currentPlayer.name} Jalan...`}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* BOTTOM-CENTER Courtyard: Primary "Kocok Dadu" + Inline "☰ Menu" Row */}
+        {/* BOTTOM-CENTER Courtyard: [💣 Perangkap] — [🎲 Kocok Dadu] — [☰ Menu] */}
         <div
-          className="absolute z-22 left-1/2 -translate-x-1/2 flex items-center justify-center pointer-events-none"
-          style={{ bottom: '19.4%', maxWidth: '75%' }}
+          className="absolute z-25 left-1/2 -translate-x-1/2 flex items-center justify-center pointer-events-none"
+          style={{ bottom: '19.4%', maxWidth: '76%' }}
         >
-          <div className="pointer-events-auto flex items-center justify-center gap-[0.8cqw]">
+          <div className="pointer-events-auto relative flex items-center justify-center gap-[0.7cqw]">
+            {/* LEFT BUTTON: Always-Active Perangkap (Anytime when stock > 0) */}
+            <div className="relative shrink-0">
+              {trapPickerOpen && trapCount > 0 && (
+                <div
+                  data-trap-picker="true"
+                  className="absolute bottom-full left-0 mb-[0.9cqh] z-[48] bg-[#FFFDF7]/98 border-[0.18cqw] border-[#2B2118] shadow-[0_0.45cqh_0_#2B2118] rounded-[1.1cqw] p-[0.7cqw] min-w-[17cqw] space-y-[0.5cqh]"
+                >
+                  <div
+                    className="font-display font-bold text-[#2B2118] px-[0.2cqw]"
+                    style={{ fontSize: 'clamp(9px, 0.95cqw, 12px)' }}
+                  >
+                    Pasang Perangkap ({trapActor?.name})
+                  </div>
+                  <div className="flex flex-col gap-[0.45cqh]">
+                    {trapBag.map((tType, idx) => {
+                      const meta = TRAP_CATALOG[tType];
+                      return (
+                        <button
+                          key={`hud-trap-${tType}-${idx}`}
+                          type="button"
+                          onClick={() => {
+                            onStartPlaceTrap(tType);
+                            setTrapPickerOpen(false);
+                          }}
+                          className="cartoon-btn w-full px-[0.65cqw] py-[0.5cqh] rounded-[0.8cqw] bg-white hover:bg-amber-50 flex items-center gap-[0.55cqw] text-left cursor-pointer"
+                        >
+                          <div
+                            className="w-[2.4cqw] h-[2.4cqw] min-w-[22px] min-h-[22px] rounded-full border border-[#2B2118] flex items-center justify-center p-[0.15cqw] shrink-0 overflow-hidden"
+                            style={{ backgroundColor: meta.badgeBg }}
+                          >
+                            <PaperCutout
+                              src={meta.spriteUrl}
+                              alt={meta.name}
+                              className="w-full h-full"
+                              withShadow={false}
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div
+                              className="font-extrabold text-[#2B2118] leading-tight truncate"
+                              style={{ fontSize: 'clamp(9px, 0.95cqw, 12px)' }}
+                            >
+                              {meta.name}
+                            </div>
+                            <div
+                              className="text-[#5C4B3B] leading-tight line-clamp-1"
+                              style={{ fontSize: 'clamp(8px, 0.78cqw, 10px)' }}
+                            >
+                              {meta.effectText}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="button"
+                data-trap-trigger="true"
+                disabled={trapCount === 0}
+                onClick={() => {
+                  if (placingTrapType) {
+                    onCancelTrapMode();
+                    setTrapPickerOpen(false);
+                    return;
+                  }
+                  setTrapPickerOpen((prev) => !prev);
+                }}
+                title={
+                  trapCount === 0
+                    ? 'Stok perangkap kosong — beli di Toko Kelontong'
+                    : placingTrapType
+                    ? 'Batalkan pasang perangkap'
+                    : 'Pasang perangkap kapan saja tanpa menunggu giliran'
+                }
+                className={`cartoon-btn relative py-[1cqh] px-[1.25cqw] rounded-[1.1cqw] font-display font-bold inline-flex items-center gap-[0.4cqw] cursor-pointer disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed whitespace-nowrap ${
+                  placingTrapType
+                    ? 'bg-amber-400 hover:bg-amber-500 text-[#2B2118] ring-2 ring-white'
+                    : 'bg-rose-500 hover:bg-rose-600 text-white'
+                }`}
+                style={{ fontSize: '1.16cqw' }}
+              >
+                <span aria-hidden="true">💣</span>
+                <span>{placingTrapType ? 'Batal' : 'Perangkap'}</span>
+                <span
+                  className={`px-[0.4cqw] py-[0.06cqh] rounded-full font-extrabold tabular-nums border ${
+                    trapCount === 0
+                      ? 'bg-slate-300 text-slate-600 border-slate-400'
+                      : placingTrapType
+                      ? 'bg-[#2B2118] text-amber-300 border-[#2B2118]'
+                      : 'bg-white text-rose-700 border-[#2B2118]'
+                  }`}
+                  style={{ fontSize: '0.88cqw' }}
+                >
+                  {trapCount}
+                </span>
+              </button>
+            </div>
+
+            {/* CENTER BUTTON: Kocok Dadu / Turn Status */}
             {currentPlayer && !currentPlayer.bankrupt && (
               <>
                 {!isLocalTurn ? (
                   <div
-                    className="px-[1.4cqw] py-[0.95cqh] rounded-[1.1cqw] bg-amber-100/95 border-[0.16cqw] border-[#2B2118] shadow-[0_0.35cqh_0_#2B2118] inline-flex items-center gap-[0.45cqw] font-extrabold text-[#2B2118]"
+                    className="px-[1.3cqw] py-[0.95cqh] rounded-[1.1cqw] bg-amber-100/95 border-[0.16cqw] border-[#2B2118] shadow-[0_0.35cqh_0_#2B2118] inline-flex items-center gap-[0.45cqw] font-extrabold text-[#2B2118]"
                     style={{ fontSize: '1.05cqw' }}
                   >
                     <Lock className="w-[1.2cqw] h-[1.2cqw] text-orange-600 shrink-0" />
-                    <span className="truncate max-w-[26cqw]">
+                    <span className="truncate max-w-[22cqw]">
                       Giliran {currentPlayer.name} jalan...
                     </span>
                   </div>
@@ -690,18 +879,18 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                     type="button"
                     disabled={isAnimatingTurn || Boolean(placingTrapType)}
                     onClick={onRollDice}
-                    className="cartoon-btn py-[1cqh] px-[2.1cqw] rounded-[1.1cqw] bg-orange-500 hover:bg-orange-600 disabled:bg-slate-300 disabled:text-slate-500 text-white font-display font-bold inline-flex items-center gap-[0.55cqw] cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
-                    style={{ fontSize: '1.28cqw' }}
+                    className="cartoon-btn py-[1cqh] px-[2cqw] rounded-[1.1cqw] bg-orange-500 hover:bg-orange-600 disabled:bg-slate-300 disabled:text-slate-500 text-white font-display font-bold inline-flex items-center gap-[0.55cqw] cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+                    style={{ fontSize: '1.25cqw' }}
                   >
-                    <Dices className="w-[1.5cqw] h-[1.5cqw] shrink-0" />
+                    <Dices className="w-[1.45cqw] h-[1.45cqw] shrink-0" />
                     <span>
                       {isAnimatingTurn ? 'Sedang Melangkah...' : 'Kocok Dadu'}
                     </span>
                   </button>
                 ) : (
                   <div
-                    className="px-[1.3cqw] py-[0.95cqh] rounded-[1.1cqw] bg-white/92 border-[0.15cqw] border-[#2B2118] font-bold text-[#6B5847] whitespace-nowrap"
-                    style={{ fontSize: '1.02cqw' }}
+                    className="px-[1.2cqw] py-[0.95cqh] rounded-[1.1cqw] bg-white/92 border-[0.15cqw] border-[#2B2118] font-bold text-[#6B5847] whitespace-nowrap"
+                    style={{ fontSize: '1cqw' }}
                   >
                     Menyelesaikan langkah...
                   </div>
@@ -709,13 +898,13 @@ export const GameBoard: React.FC<GameBoardProps> = ({
               </>
             )}
 
-            {/* Inline "☰ Menu" Button aligned to the right of Kocok Dadu */}
+            {/* RIGHT BUTTON: Inline "☰ Menu" */}
             <button
               type="button"
               onClick={onOpenMenu}
               aria-label="Buka Menu Permainan"
-              className="cartoon-btn relative py-[1cqh] px-[1.4cqw] rounded-[1.1cqw] bg-amber-300 hover:bg-amber-400 text-[#2B2118] font-display font-bold inline-flex items-center gap-[0.45cqw] cursor-pointer whitespace-nowrap shrink-0"
-              style={{ fontSize: '1.22cqw' }}
+              className="cartoon-btn relative py-[1cqh] px-[1.35cqw] rounded-[1.1cqw] bg-amber-300 hover:bg-amber-400 text-[#2B2118] font-display font-bold inline-flex items-center gap-[0.45cqw] cursor-pointer whitespace-nowrap shrink-0"
+              style={{ fontSize: '1.2cqw' }}
             >
               <Menu className="w-[1.35cqw] h-[1.35cqw] shrink-0" />
               <span>Menu</span>
@@ -779,6 +968,25 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   {formatRupiah(delta.amount)}
                 </div>
               ))}
+
+              {/* Centered Total Dice Steps Pop-Up Over Active Pawn */}
+              {diceStepPopup && diceStepPopup.playerId === player.id && (
+                <div
+                  className="pointer-events-none absolute z-[49]"
+                  style={{
+                    top: '50%',
+                    left: '50%',
+                    transform: 'translate(-50%, -50%)',
+                  }}
+                >
+                  <div
+                    className="animate-dice-step-pop whitespace-nowrap px-[0.75cqw] py-[0.3cqh] rounded-[0.6cqw] bg-[#2B2118] text-amber-300 border-[0.16cqw] border-white shadow-[0_0.35cqh_0.7cqh_rgba(0,0,0,0.55)] font-display font-bold tracking-wide"
+                    style={{ fontSize: 'clamp(10px, 1.15cqw, 16px)' }}
+                  >
+                    {diceStepPopup.steps} Langkah
+                  </div>
+                </div>
+              )}
 
               {/* Static Paper Cut-Out Character (Opponent pawns are tappable anytime) */}
               {isOpponent ? (

@@ -252,8 +252,9 @@ export const CardModal: React.FC<CardModalProps> = ({
     );
   }
 
-  // 2. DRAMA KELUARGA OR REZEKI NOMPLOK CARD
-  if (modal.type === 'card') {
+  // 2. DRAMA KELUARGA OR REZEKI NOMPLOK CARD (active draw OR inspect)
+  if (modal.type === 'card' || modal.type === 'card_inspect') {
+    const isInspectCard = modal.type === 'card_inspect';
     const isDrama = modal.card.deck === 'drama';
     const cardBg = getResolvedAssetUrl(
       isDrama ? ASSETS.CARDS.drama : ASSETS.CARDS.rezeki
@@ -323,7 +324,16 @@ export const CardModal: React.FC<CardModalProps> = ({
               )}
             </div>
 
-            {isLocalTurn ? (
+            {isInspectCard ? (
+              <button
+                type="button"
+                onClick={onCloseModal}
+                className="cartoon-btn w-full py-[1cqh] px-[1.2cqw] rounded-[0.9cqw] bg-orange-500 hover:bg-orange-600 text-white font-display font-bold cursor-pointer"
+                style={{ fontSize: 'clamp(10px, 1.25cqw, 16px)' }}
+              >
+                Tutup
+              </button>
+            ) : isLocalTurn ? (
               <button
                 type="button"
                 onClick={onResolveCard}
