@@ -21,12 +21,39 @@ export const ASSETS = {
   },
 };
 
+export const SPRITE_SHEET_URLS: string[] = [
+  ASSETS.CHARACTERS.bapak,
+  ASSETS.CHARACTERS.ibu,
+  ASSETS.CHARACTERS.kakak,
+  ASSETS.CHARACTERS.adek,
+  ASSETS.TRAPS.lem,
+  ASSETS.TRAPS.kotoran,
+  ASSETS.TRAPS.petasan,
+  ASSETS.TRAPS.tetangga,
+];
+
+export const ALL_PRELOAD_IMAGES: { url: string; label: string; isSpriteSheet: boolean }[] = [
+  { url: ASSETS.BOARD_IMG, label: 'Papan Permainan', isSpriteSheet: false },
+  { url: ASSETS.CHARACTERS.bapak, label: 'Pion Bapak', isSpriteSheet: true },
+  { url: ASSETS.CHARACTERS.ibu, label: 'Pion Ibu', isSpriteSheet: true },
+  { url: ASSETS.CHARACTERS.kakak, label: 'Pion Kakak', isSpriteSheet: true },
+  { url: ASSETS.CHARACTERS.adek, label: 'Pion Adek', isSpriteSheet: true },
+  { url: ASSETS.TRAPS.lem, label: 'Perangkap Lem', isSpriteSheet: true },
+  { url: ASSETS.TRAPS.kotoran, label: 'Perangkap Kotoran', isSpriteSheet: true },
+  { url: ASSETS.TRAPS.petasan, label: 'Perangkap Petasan', isSpriteSheet: true },
+  { url: ASSETS.TRAPS.tetangga, label: 'Perangkap Tetangga', isSpriteSheet: true },
+  { url: ASSETS.CARDS.asset, label: 'Kartu Aset', isSpriteSheet: false },
+  { url: ASSETS.CARDS.drama, label: 'Kartu Drama', isSpriteSheet: false },
+  { url: ASSETS.CARDS.rezeki, label: 'Kartu Rezeki', isSpriteSheet: false },
+];
+
 export interface CharacterMeta {
   id: CharacterId;
   defaultName: string;
   tagline: string;
   spriteUrl: string;
-  aspectRatio: string;
+  color: string;
+  colorName: string;
 }
 
 export const CHARACTER_LIST: CharacterMeta[] = [
@@ -35,38 +62,33 @@ export const CHARACTER_LIST: CharacterMeta[] = [
     defaultName: 'Bapak',
     tagline: 'Tim Sarung & Kopi Pagi',
     spriteUrl: ASSETS.CHARACTERS.bapak,
-    aspectRatio: '600 / 984',
+    color: '#2563EB',
+    colorName: 'Biru',
   },
   {
     id: 'ibu',
     defaultName: 'Ibu',
     tagline: 'Ratu Sodet & Diskon Dapur',
     spriteUrl: ASSETS.CHARACTERS.ibu,
-    aspectRatio: '1032 / 1024',
+    color: '#C026D3',
+    colorName: 'Merah Muda / Ungu',
   },
   {
     id: 'kakak',
     defaultName: 'Kakak',
     tagline: 'Anak Hoodie & Kuota 24 Jam',
     spriteUrl: ASSETS.CHARACTERS.kakak,
-    aspectRatio: '1032 / 1024',
+    color: '#16A34A',
+    colorName: 'Hijau',
   },
   {
     id: 'adek',
     defaultName: 'Adek',
     tagline: 'Si Bocil Pesawat Mainan',
     spriteUrl: ASSETS.CHARACTERS.adek,
-    aspectRatio: '1032 / 1024',
+    color: '#F97316',
+    colorName: 'Oranye',
   },
-];
-
-export const COLOR_PALETTE = [
-  { name: 'Merah Cabai', hex: '#EF4444' },
-  { name: 'Biru Langit', hex: '#0EA5E9' },
-  { name: 'Hijau Daun', hex: '#10B981' },
-  { name: 'Ungu Terong', hex: '#8B5CF6' },
-  { name: 'Oranye Jeruk', hex: '#F97316' },
-  { name: 'Pink Jambu', hex: '#EC4899' },
 ];
 
 export interface TrapMeta {

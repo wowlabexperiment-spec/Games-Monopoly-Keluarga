@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { CHARACTER_LIST, COLOR_PALETTE } from '../data/gameData';
+import { CHARACTER_LIST } from '../data/gameData';
 import { CharacterId } from '../types/game';
 import { formatRupiah } from '../utils/format';
 import { OnlineLobbyMember, PlayMode } from '../utils/multiplayer';
 import { soundEngine } from '../utils/sound';
-import { SpriteAnimator } from './SpriteAnimator';
+import { PaperCutout } from './PaperCutout';
 import {
   Play,
   Users,
@@ -54,37 +54,21 @@ interface LobbyScreenProps {
   onEnterFullscreen?: () => void;
 }
 
-const DEFAULT_SETUPS: PlayerSetupConfig[] = [
-  {
-    name: 'Bapak',
-    character: 'bapak',
-    color: COLOR_PALETTE[1].hex,
-    colorName: COLOR_PALETTE[1].name,
-  },
-  {
-    name: 'Ibu',
-    character: 'ibu',
-    color: COLOR_PALETTE[0].hex,
-    colorName: COLOR_PALETTE[0].name,
-  },
-  {
-    name: 'Kakak',
-    character: 'kakak',
-    color: COLOR_PALETTE[3].hex,
-    colorName: COLOR_PALETTE[3].name,
-  },
-  {
-    name: 'Adek',
-    character: 'adek',
-    color: COLOR_PALETTE[4].hex,
-    colorName: COLOR_PALETTE[4].name,
-  },
-];
+export function sanitizePlayerName(raw: string): string {
+  return raw.replace(/[^a-zA-Z\s]/g, '').slice(0, 12);
+}
+
+const DEFAULT_SETUPS: PlayerSetupConfig[] = CHARACTER_LIST.map((c) => ({
+  name: c.defaultName,
+  character: c.id,
+  color: c.color,
+  colorName: c.colorName,
+}));
 
 const STARTING_MONEY_OPTIONS = [
-  { label: 'Rp 750.000 (Cepat)', value: 750000 },
-  { label: 'Rp 1.000.000 (Standar)', value: 1000000 },
-  { label: 'Rp 1.500.000 (Sultan)', value: 1500000 },
+  { value: 750000 },
+  { value: 1000000 },
+  { value: 1500000 },
 ];
 
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
@@ -109,21 +93,53 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const [onlineAction, setOnlineAction] = useState<'host' | 'join'>('host');
   const [joinCode, setJoinCode] = useState<string>('');
   const [onlineProfile, setOnlineProfile] = useState<PlayerSetupConfig>({
-    name: 'Bapak',
-    character: 'bapak',
-    color: COLOR_PALETTE[1].hex,
-    colorName: COLOR_PALETTE[1].name,
+    name: CHARACTER_LIST[0].defaultName,
+    character: CHARACTER_LIST[0].id,
+    color: CHARACTER_LIST[0].color,
+    colorName: CHARACTER_LIST[0].colorName,
   });
   const [copied, setCopied] = useState<boolean>(false);
 
-  const updatePlayer = (index: number, partial: Partial<PlayerSetupConfig>) => {
+  const updatePlayerName = (index: number, rawName: string) => {
+    const clean = sanitizePlayerName(rawName);
     setSetups((prev) =>
-      prev.map((item, idx) => (idx === index ? { ...item, ...partial } : item))
+      prev.map((item, idx) => (idx === index ? { ...item, name: clean } : item))
     );
   };
 
-  const updateOnlineProfileField = (partial: Partial<PlayerSetupConfig>) => {
-    const updated = { ...onlineProfile, ...partial };
+  const updatePlayerCharacter = (index: number, charId: CharacterId) => {
+    const meta = CHARACTER_LIST.find((c) => c.id === charId) || CHARACTER_LIST[0];
+    setSetups((prev) =>
+      prev.map((item, idx) =>
+        idx === index
+          ? {
+              ...item,
+              character: meta.id,
+              color: meta.color,
+              colorName: meta.colorName,
+            }
+          : item
+      )
+    );
+  };
+
+  const updateOnlineName = (rawName: string) => {
+    const clean = sanitizePlayerName(rawName);
+    const updated = { ...onlineProfile, name: clean };
+    setOnlineProfile(updated);
+    if (onlineState.status === 'waiting' || onlineState.status === 'connected') {
+      onUpdateOnlineProfile(updated);
+    }
+  };
+
+  const updateOnlineCharacter = (charId: CharacterId) => {
+    const meta = CHARACTER_LIST.find((c) => c.id === charId) || CHARACTER_LIST[0];
+    const updated: PlayerSetupConfig = {
+      ...onlineProfile,
+      character: meta.id,
+      color: meta.color,
+      colorName: meta.colorName,
+    };
     setOnlineProfile(updated);
     if (onlineState.status === 'waiting' || onlineState.status === 'connected') {
       onUpdateOnlineProfile(updated);
@@ -133,10 +149,16 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const handleStartLocal = (e: React.FormEvent) => {
     e.preventDefault();
     void soundEngine.unlockAndConfirm();
-    const activeSetups = setups.slice(0, playerCount).map((p, i) => ({
-      ...p,
-      name: p.name.trim() || `Pemain ${i + 1}`,
-    }));
+    const activeSetups = setups.slice(0, playerCount).map((p) => {
+      const charMeta =
+        CHARACTER_LIST.find((c) => c.id === p.character) || CHARACTER_LIST[0];
+      return {
+        ...p,
+        name: sanitizePlayerName(p.name).trim() || charMeta.defaultName,
+        color: charMeta.color,
+        colorName: charMeta.colorName,
+      };
+    });
     onStartLocalGame(activeSetups, startingMoney);
   };
 
@@ -162,58 +184,59 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     CHARACTER_LIST.find((c) => c.id === onlineProfile.character) || CHARACTER_LIST[0];
 
   return (
-    <div className="min-h-[100dvh] bg-[#FFF8EB] text-[#2B2118] py-4 sm:py-6 px-3 sm:px-6 lg:px-8 flex flex-col items-center justify-center">
-      <div className="w-full max-w-6xl">
+    <div className="w-full h-full bg-[#FFF8EB] text-[#2B2118] overflow-y-auto px-[2.8cqw] py-[2.2cqh] flex flex-col justify-between select-none">
+      <div className="w-full max-w-[94cqw] mx-auto flex flex-col gap-[1.8cqh] my-auto">
         {isNonLaptop && supportsFullscreen && !isFullscreen && onEnterFullscreen && (
-          <div className="mb-4 max-w-xl mx-auto">
+          <div className="max-w-[52cqw] mx-auto w-full">
             <button
               type="button"
               onClick={onEnterFullscreen}
-              className="cartoon-btn w-full py-2.5 px-4 rounded-xl bg-amber-300 hover:bg-amber-400 text-[#2B2118] text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+              className="cartoon-btn w-full py-[0.8cqh] px-[1.4cqw] rounded-[1cqw] bg-amber-300 hover:bg-amber-400 text-[#2B2118] font-extrabold inline-flex items-center justify-center gap-[0.6cqw] cursor-pointer"
+              style={{ fontSize: 'clamp(9px, 1.15cqw, 14px)' }}
             >
-              <Maximize2 className="w-4 h-4 shrink-0" />
-              <span>Aktifkan Mode Layar Penuh (Direkomendasikan di HP/Tablet)</span>
+              <Maximize2 className="w-[1.3cqw] h-[1.3cqw] shrink-0" />
+              <span>Aktifkan Mode Layar Penuh</span>
             </button>
           </div>
         )}
+
         {/* Hero Title Banner */}
-        <div className="text-center mb-5 sm:mb-7">
+        <div className="text-center">
           <h1
-            className="text-3xl sm:text-5xl font-bold tracking-tight text-[#2B2118]"
-            style={{ textWrap: 'balance' }}
+            className="font-bold tracking-tight text-[#2B2118] leading-tight"
+            style={{ fontSize: 'clamp(16px, 2.9cqw, 40px)', textWrap: 'balance' }}
           >
             MONOPOLI : <span className="text-orange-600">DRAMA KELUARGA</span>
           </h1>
-          <p className="mt-2 text-sm sm:text-base text-[#5C4B3B] max-w-2xl mx-auto">
-            Kuasai aset kebutuhan rumah tangga, pasang perangkap jalan, dan main bareng di satu layar atau dari HP masing-masing!
-          </p>
         </div>
 
         {/* Mode Switcher */}
-        <div className="max-w-xl mx-auto mb-6">
-          <div className="cartoon-box bg-white rounded-2xl p-1.5 grid grid-cols-2 gap-2">
+        <div className="w-[min(42cqw,460px)] mx-auto">
+          <div className="cartoon-box bg-white rounded-[1.2cqw] p-[0.45cqw] grid grid-cols-2 gap-[0.5cqw]">
             <button
               type="button"
               onClick={() => handleSwitchMode('local')}
-              className={`py-2.5 px-3 rounded-xl font-display font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+              className={`py-[0.85cqh] px-[1cqw] rounded-[0.85cqw] font-display font-bold inline-flex items-center justify-center gap-[0.55cqw] transition-colors cursor-pointer whitespace-nowrap ${
                 playMode === 'local'
                   ? 'bg-orange-500 text-white shadow-sm'
                   : 'text-[#5C4B3B] hover:bg-amber-50'
               }`}
+              style={{ fontSize: 'clamp(9px, 1.25cqw, 16px)' }}
             >
-              <Smartphone className="w-4 h-4 shrink-0" />
+              <Smartphone className="w-[1.3cqw] h-[1.3cqw] shrink-0" />
               <span>Offline (Pass &amp; Play)</span>
             </button>
             <button
               type="button"
               onClick={() => handleSwitchMode('online')}
-              className={`py-2.5 px-3 rounded-xl font-display font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+              className={`py-[0.85cqh] px-[1cqw] rounded-[0.85cqw] font-display font-bold inline-flex items-center justify-center gap-[0.55cqw] transition-colors cursor-pointer whitespace-nowrap ${
                 playMode === 'online'
                   ? 'bg-sky-600 text-white shadow-sm'
                   : 'text-[#5C4B3B] hover:bg-sky-50'
               }`}
+              style={{ fontSize: 'clamp(9px, 1.25cqw, 16px)' }}
             >
-              <Wifi className="w-4 h-4 shrink-0" />
+              <Wifi className="w-[1.3cqw] h-[1.3cqw] shrink-0" />
               <span>Online Lintas HP</span>
             </button>
           </div>
@@ -221,24 +244,29 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
         {/* MODE 1: PASS & PLAY LOCAL */}
         {playMode === 'local' && (
-          <form onSubmit={handleStartLocal} className="space-y-6">
-            <div className="cartoon-box bg-white rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
-              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                <div className="flex items-center gap-2 text-sm font-bold text-[#2B2118]">
-                  <Users className="w-4 h-4 text-orange-600 shrink-0" />
+          <form onSubmit={handleStartLocal} className="space-y-[1.8cqh]">
+            {/* Top Game Settings Bar */}
+            <div className="cartoon-box bg-white rounded-[1.3cqw] px-[1.6cqw] py-[1.2cqh] flex items-center justify-between gap-[1.5cqw]">
+              <div className="flex items-center gap-[0.9cqw]">
+                <div
+                  className="flex items-center gap-[0.45cqw] font-bold text-[#2B2118] whitespace-nowrap"
+                  style={{ fontSize: 'clamp(9px, 1.15cqw, 15px)' }}
+                >
+                  <Users className="w-[1.3cqw] h-[1.3cqw] text-orange-600 shrink-0" />
                   <span>Jumlah Pemain</span>
                 </div>
-                <div className="flex items-center gap-2 bg-[#FFF4E0] p-1 rounded-xl border-2 border-[#2B2118]">
+                <div className="flex items-center gap-[0.35cqw] bg-[#FFF4E0] p-[0.3cqw] rounded-[0.8cqw] border-[1.5px] border-[#2B2118]">
                   {[2, 3, 4].map((count) => (
                     <button
                       key={count}
                       type="button"
                       onClick={() => setPlayerCount(count)}
-                      className={`px-4 py-1.5 rounded-lg text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`px-[0.9cqw] py-[0.45cqh] rounded-[0.6cqw] font-bold transition-colors whitespace-nowrap cursor-pointer ${
                         playerCount === count
                           ? 'bg-orange-500 text-white shadow-sm'
                           : 'text-[#5C4B3B] hover:bg-orange-100'
                       }`}
+                      style={{ fontSize: 'clamp(8px, 1.1cqw, 14px)' }}
                     >
                       {count} Pemain
                     </button>
@@ -246,22 +274,26 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                <div className="flex items-center gap-2 text-sm font-bold text-[#2B2118]">
-                  <Coins className="w-4 h-4 text-emerald-600 shrink-0" />
+              <div className="flex items-center gap-[0.9cqw]">
+                <div
+                  className="flex items-center gap-[0.45cqw] font-bold text-[#2B2118] whitespace-nowrap"
+                  style={{ fontSize: 'clamp(9px, 1.15cqw, 15px)' }}
+                >
+                  <Coins className="w-[1.3cqw] h-[1.3cqw] text-emerald-600 shrink-0" />
                   <span>Modal Awal</span>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5 bg-[#FFF4E0] p-1 rounded-xl border-2 border-[#2B2118]">
+                <div className="flex items-center gap-[0.35cqw] bg-[#FFF4E0] p-[0.3cqw] rounded-[0.8cqw] border-[1.5px] border-[#2B2118]">
                   {STARTING_MONEY_OPTIONS.map((opt) => (
                     <button
                       key={opt.value}
                       type="button"
                       onClick={() => setStartingMoney(opt.value)}
-                      className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                      className={`px-[0.9cqw] py-[0.45cqh] rounded-[0.6cqw] font-bold transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
                         startingMoney === opt.value
                           ? 'bg-emerald-600 text-white shadow-sm'
                           : 'text-[#5C4B3B] hover:bg-emerald-100'
                       }`}
+                      style={{ fontSize: 'clamp(8px, 1.1cqw, 14px)' }}
                     >
                       {formatRupiah(opt.value)}
                     </button>
@@ -270,14 +302,15 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               </div>
             </div>
 
+            {/* Player Cards Grid */}
             <div
-              className={`grid grid-cols-1 sm:grid-cols-2 ${
-                playerCount === 3
-                  ? 'lg:grid-cols-3'
-                  : playerCount === 4
-                  ? 'lg:grid-cols-4'
-                  : 'lg:grid-cols-2 max-w-3xl mx-auto'
-              } gap-4`}
+              className={`grid gap-[1.3cqw] ${
+                playerCount === 2
+                  ? 'grid-cols-2 max-w-[54cqw] mx-auto'
+                  : playerCount === 3
+                  ? 'grid-cols-3 max-w-[76cqw] mx-auto'
+                  : 'grid-cols-4'
+              }`}
             >
               {setups.slice(0, playerCount).map((player, idx) => {
                 const charMeta =
@@ -287,129 +320,120 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 return (
                   <div
                     key={idx}
-                    className="cartoon-box bg-white rounded-2xl p-4 flex flex-col gap-4"
+                    className="cartoon-box bg-white rounded-[1.4cqw] p-[1.3cqw] flex flex-col gap-[1.2cqh]"
                   >
-                    <div className="flex items-center justify-between border-b-2 border-[#F3E6D0] pb-2.5">
-                      <span className="text-xs font-extrabold uppercase tracking-wider text-[#7A6652]">
+                    {/* Header: Player index + fixed character identity color indicator */}
+                    <div className="flex items-center justify-between border-b border-[#F3E6D0] pb-[0.7cqh]">
+                      <span
+                        className="font-extrabold uppercase tracking-wider text-[#7A6652]"
+                        style={{ fontSize: 'clamp(8px, 1cqw, 12px)' }}
+                      >
                         Pemain {idx + 1}
                       </span>
                       <span
-                        className="w-4 h-4 rounded-full border-2 border-[#2B2118]"
-                        style={{ backgroundColor: player.color }}
-                        title={player.colorName}
-                      />
+                        className="font-bold inline-flex items-center gap-[0.35cqw] text-[#5C4B3B]"
+                        style={{ fontSize: 'clamp(8px, 0.95cqw, 12px)' }}
+                      >
+                        <span
+                          className="w-[0.85cqw] h-[0.85cqw] rounded-full border border-[#2B2118]"
+                          style={{ backgroundColor: charMeta.color }}
+                        />
+                        <span>{charMeta.colorName}</span>
+                      </span>
                     </div>
 
-                    <div className="flex items-center gap-3">
+                    {/* Static Paper Cut-Out Avatar + Character Role */}
+                    <div className="flex items-center gap-[0.9cqw]">
                       <div
-                        className="w-16 h-16 rounded-full bg-amber-50/70 flex items-center justify-center p-1.5 shrink-0"
+                        className="w-[4.8cqw] h-[4.8cqw] rounded-full bg-amber-50/70 flex items-center justify-center p-[0.4cqw] shrink-0 overflow-hidden"
                         style={{
-                          border: `3px solid ${player.color}`,
-                          boxShadow: '0 3px 0 #2B2118',
+                          border: `2.5px solid ${charMeta.color}`,
+                          boxShadow: '0 0.35cqh 0 #2B2118',
                         }}
                       >
-                        <SpriteAnimator
+                        <PaperCutout
                           src={charMeta.spriteUrl}
                           alt={charMeta.defaultName}
-                          aspectRatio={charMeta.aspectRatio}
-                          animate={false}
-                          className="h-full"
+                          className="w-full h-full"
+                          withShadow={false}
                           fallbackLabel={charMeta.defaultName}
                         />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="text-sm font-bold text-[#2B2118] truncate">
+                        <div
+                          className="font-bold text-[#2B2118] truncate"
+                          style={{ fontSize: 'clamp(10px, 1.25cqw, 16px)' }}
+                        >
                           {charMeta.defaultName}
                         </div>
-                        <div className="text-xs text-[#6B5847] leading-snug">
+                        <div
+                          className="text-[#6B5847] leading-snug line-clamp-2"
+                          style={{ fontSize: 'clamp(8px, 0.95cqw, 12px)' }}
+                        >
                           {charMeta.tagline}
                         </div>
                       </div>
                     </div>
 
+                    {/* Strict Alphabet-Only Name Input (max 12 chars) */}
                     <div>
                       <label
                         htmlFor={`player-name-${idx}`}
-                        className="block text-xs font-bold text-[#5C4B3B] mb-1"
+                        className="block font-bold text-[#5C4B3B] mb-[0.4cqh]"
+                        style={{ fontSize: 'clamp(8px, 0.95cqw, 12px)' }}
                       >
-                        Nama Panggilan
+                        Nama (Maks. 12 Huruf)
                       </label>
                       <input
                         id={`player-name-${idx}`}
                         type="text"
-                        maxLength={14}
+                        maxLength={12}
                         value={player.name}
-                        onChange={(e) => updatePlayer(idx, { name: e.target.value })}
-                        placeholder={DEFAULT_SETUPS[idx].name}
-                        className="w-full px-3 py-2 rounded-xl border-2 border-[#2B2118] bg-[#FFFDF9] text-sm font-bold text-[#2B2118] focus:outline-none focus:ring-2 focus:ring-orange-400"
+                        onChange={(e) => updatePlayerName(idx, e.target.value)}
+                        placeholder={charMeta.defaultName}
+                        className="w-full px-[0.8cqw] py-[0.7cqh] rounded-[0.8cqw] border-[1.5px] border-[#2B2118] bg-[#FFFDF9] font-bold text-[#2B2118] focus:outline-none focus:ring-2 focus:ring-orange-400"
+                        style={{ fontSize: 'clamp(9px, 1.1cqw, 14px)' }}
                       />
                     </div>
 
+                    {/* Character Selection (Auto-Sets Built-in Color) */}
                     <div>
-                      <span className="block text-xs font-bold text-[#5C4B3B] mb-1.5">
-                        Pilih Pion Karakter
+                      <span
+                        className="block font-bold text-[#5C4B3B] mb-[0.5cqh]"
+                        style={{ fontSize: 'clamp(8px, 0.95cqw, 12px)' }}
+                      >
+                        Pilih Karakter
                       </span>
-                      <div className="grid grid-cols-4 gap-1.5">
+                      <div className="grid grid-cols-4 gap-[0.45cqw]">
                         {CHARACTER_LIST.map((charOpt) => {
                           const selected = player.character === charOpt.id;
                           return (
                             <button
                               key={charOpt.id}
                               type="button"
-                              onClick={() =>
-                                updatePlayer(idx, { character: charOpt.id })
-                              }
-                              className={`flex flex-col items-center p-1.5 rounded-xl border-2 transition-all cursor-pointer ${
+                              onClick={() => updatePlayerCharacter(idx, charOpt.id)}
+                              className={`flex flex-col items-center p-[0.45cqw] rounded-[0.8cqw] border-[1.5px] transition-all cursor-pointer ${
                                 selected
-                                  ? 'bg-amber-100 border-[#2B2118] shadow-[0_2px_0_#2B2118]'
+                                  ? 'bg-amber-100 border-[#2B2118] shadow-[0_0.25cqh_0_#2B2118]'
                                   : 'bg-white border-transparent hover:border-[#D5C3AA]'
                               }`}
-                              title={charOpt.defaultName}
+                              title={`${charOpt.defaultName} (${charOpt.colorName})`}
                             >
-                              <div className="w-9 h-9 flex items-center justify-center">
-                                <SpriteAnimator
+                              <div className="w-[3cqw] h-[3cqw] flex items-center justify-center">
+                                <PaperCutout
                                   src={charOpt.spriteUrl}
                                   alt={charOpt.defaultName}
-                                  aspectRatio={charOpt.aspectRatio}
-                                  animate={false}
-                                  className="h-full"
+                                  className="w-full h-full"
+                                  withShadow={false}
                                 />
                               </div>
-                              <span className="text-[10px] font-bold text-[#2B2118] mt-0.5 truncate max-w-full">
+                              <span
+                                className="font-bold text-[#2B2118] mt-[0.2cqh] truncate max-w-full"
+                                style={{ fontSize: 'clamp(7px, 0.85cqw, 11px)' }}
+                              >
                                 {charOpt.defaultName}
                               </span>
                             </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div>
-                      <span className="block text-xs font-bold text-[#5C4B3B] mb-1.5">
-                        Warna Indikator
-                      </span>
-                      <div className="flex items-center justify-between gap-1.5">
-                        {COLOR_PALETTE.map((col) => {
-                          const active = player.color === col.hex;
-                          return (
-                            <button
-                              key={col.hex}
-                              type="button"
-                              onClick={() =>
-                                updatePlayer(idx, {
-                                  color: col.hex,
-                                  colorName: col.name,
-                                })
-                              }
-                              aria-label={col.name}
-                              title={col.name}
-                              className={`w-7 h-7 rounded-full border-2 cursor-pointer transition-transform ${
-                                active
-                                  ? 'border-[#2B2118] scale-115 ring-2 ring-amber-300'
-                                  : 'border-[#2B2118]/40 hover:scale-105'
-                              }`}
-                              style={{ backgroundColor: col.hex }}
-                            />
                           );
                         })}
                       </div>
@@ -419,23 +443,28 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               })}
             </div>
 
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-1">
-              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-5 gap-y-2 text-xs sm:text-sm text-[#5C4B3B] font-medium">
-                <span className="inline-flex items-center gap-1.5">
-                  <Coins className="w-4 h-4 text-emerald-600" />
+            {/* Bottom CTA Row */}
+            <div className="flex items-center justify-between gap-[1.5cqw] pt-[0.5cqh]">
+              <div
+                className="flex items-center gap-[1.8cqw] text-[#5C4B3B] font-medium"
+                style={{ fontSize: 'clamp(9px, 1.1cqw, 14px)' }}
+              >
+                <span className="inline-flex items-center gap-[0.45cqw]">
+                  <Coins className="w-[1.3cqw] h-[1.3cqw] text-emerald-600" />
                   Lewat Start +Rp 200.000
                 </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <ShieldAlert className="w-4 h-4 text-rose-600" />
+                <span className="inline-flex items-center gap-[0.45cqw]">
+                  <ShieldAlert className="w-[1.3cqw] h-[1.3cqw] text-rose-600" />
                   4 Perangkap Jalan Usil
                 </span>
               </div>
 
               <button
                 type="submit"
-                className="cartoon-btn w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white font-display text-lg sm:text-xl font-bold tracking-wide inline-flex items-center justify-center gap-2.5 cursor-pointer whitespace-nowrap shrink-0"
+                className="cartoon-btn px-[2.8cqw] py-[1.2cqh] rounded-[1.2cqw] bg-orange-500 hover:bg-orange-600 text-white font-display font-bold tracking-wide inline-flex items-center justify-center gap-[0.7cqw] cursor-pointer whitespace-nowrap shrink-0"
+                style={{ fontSize: 'clamp(11px, 1.5cqw, 20px)' }}
               >
-                <Play className="w-5 h-5 fill-current" />
+                <Play className="w-[1.4cqw] h-[1.4cqw] fill-current" />
                 <span>Mulai Bermain!</span>
               </button>
             </div>
@@ -444,40 +473,55 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
         {/* MODE 2: ONLINE LINTAS PERANGKAT (PEERJS WEBRTC) */}
         {playMode === 'online' && (
-          <div className="max-w-4xl mx-auto grid grid-cols-1 lg:grid-cols-[360px_minmax(0,1fr)] gap-5 items-start">
+          <div className="max-w-[74cqw] w-full mx-auto grid grid-cols-[26cqw_minmax(0,1fr)] gap-[1.6cqw] items-start">
             {/* Left: Profil Karakter Sendiri */}
-            <div className="cartoon-box bg-white rounded-2xl p-4 sm:p-5 space-y-4">
-              <div className="border-b-2 border-[#F3E6D0] pb-2.5">
-                <h2 className="font-display text-lg font-bold text-[#2B2118]">
+            <div className="cartoon-box bg-white rounded-[1.4cqw] p-[1.5cqw] space-y-[1.4cqh]">
+              <div className="border-b border-[#F3E6D0] pb-[0.8cqh]">
+                <h2
+                  className="font-display font-bold text-[#2B2118]"
+                  style={{ fontSize: 'clamp(11px, 1.45cqw, 18px)' }}
+                >
                   Profil Pemainmu
                 </h2>
-                <p className="text-xs text-[#6B5847]">
-                  Atur nama & karaktermu sebelum masuk room.
+                <p
+                  className="text-[#6B5847]"
+                  style={{ fontSize: 'clamp(8px, 1cqw, 12px)' }}
+                >
+                  Atur nama &amp; karakter sebelum masuk room.
                 </p>
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-[1cqw]">
                 <div
-                  className="w-16 h-16 rounded-full bg-amber-50/70 flex items-center justify-center p-1.5 shrink-0"
+                  className="w-[5cqw] h-[5cqw] rounded-full bg-amber-50/70 flex items-center justify-center p-[0.4cqw] shrink-0 overflow-hidden"
                   style={{
-                    border: `3px solid ${onlineProfile.color}`,
-                    boxShadow: '0 3px 0 #2B2118',
+                    border: `2.5px solid ${onlineCharMeta.color}`,
+                    boxShadow: '0 0.35cqh 0 #2B2118',
                   }}
                 >
-                  <SpriteAnimator
+                  <PaperCutout
                     src={onlineCharMeta.spriteUrl}
                     alt={onlineCharMeta.defaultName}
-                    aspectRatio={onlineCharMeta.aspectRatio}
-                    animate={false}
-                    className="h-full"
+                    className="w-full h-full"
+                    withShadow={false}
                     fallbackLabel={onlineCharMeta.defaultName}
                   />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-bold text-[#2B2118]">
-                    {onlineCharMeta.defaultName}
+                  <div
+                    className="font-bold text-[#2B2118] flex items-center gap-[0.4cqw]"
+                    style={{ fontSize: 'clamp(10px, 1.25cqw, 16px)' }}
+                  >
+                    <span>{onlineCharMeta.defaultName}</span>
+                    <span
+                      className="w-[0.8cqw] h-[0.8cqw] rounded-full border border-[#2B2118]"
+                      style={{ backgroundColor: onlineCharMeta.color }}
+                    />
                   </div>
-                  <div className="text-xs text-[#6B5847]">
+                  <div
+                    className="text-[#6B5847]"
+                    style={{ fontSize: 'clamp(8px, 0.95cqw, 12px)' }}
+                  >
                     {onlineCharMeta.tagline}
                   </div>
                 </div>
@@ -486,53 +530,56 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               <div>
                 <label
                   htmlFor="online-player-name"
-                  className="block text-xs font-bold text-[#5C4B3B] mb-1"
+                  className="block font-bold text-[#5C4B3B] mb-[0.4cqh]"
+                  style={{ fontSize: 'clamp(8px, 0.95cqw, 12px)' }}
                 >
-                  Nama Panggilan
+                  Nama (Maks. 12 Huruf)
                 </label>
                 <input
                   id="online-player-name"
                   type="text"
-                  maxLength={14}
+                  maxLength={12}
                   value={onlineProfile.name}
-                  onChange={(e) =>
-                    updateOnlineProfileField({ name: e.target.value })
-                  }
-                  placeholder="Nama Kamu"
-                  className="w-full px-3 py-2 rounded-xl border-2 border-[#2B2118] bg-[#FFFDF9] text-sm font-bold text-[#2B2118] focus:outline-none focus:ring-2 focus:ring-sky-400"
+                  onChange={(e) => updateOnlineName(e.target.value)}
+                  placeholder={onlineCharMeta.defaultName}
+                  className="w-full px-[0.9cqw] py-[0.8cqh] rounded-[0.8cqw] border-[1.5px] border-[#2B2118] bg-[#FFFDF9] font-bold text-[#2B2118] focus:outline-none focus:ring-2 focus:ring-sky-400"
+                  style={{ fontSize: 'clamp(9px, 1.15cqw, 14px)' }}
                 />
               </div>
 
               <div>
-                <span className="block text-xs font-bold text-[#5C4B3B] mb-1.5">
-                  Pilih Pion Karakter
+                <span
+                  className="block font-bold text-[#5C4B3B] mb-[0.5cqh]"
+                  style={{ fontSize: 'clamp(8px, 0.95cqw, 12px)' }}
+                >
+                  Pilih Karakter
                 </span>
-                <div className="grid grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-4 gap-[0.45cqw]">
                   {CHARACTER_LIST.map((charOpt) => {
                     const selected = onlineProfile.character === charOpt.id;
                     return (
                       <button
                         key={charOpt.id}
                         type="button"
-                        onClick={() =>
-                          updateOnlineProfileField({ character: charOpt.id })
-                        }
-                        className={`flex flex-col items-center p-1.5 rounded-xl border-2 transition-all cursor-pointer ${
+                        onClick={() => updateOnlineCharacter(charOpt.id)}
+                        className={`flex flex-col items-center p-[0.45cqw] rounded-[0.8cqw] border-[1.5px] transition-all cursor-pointer ${
                           selected
-                            ? 'bg-sky-100 border-[#2B2118] shadow-[0_2px_0_#2B2118]'
+                            ? 'bg-sky-100 border-[#2B2118] shadow-[0_0.25cqh_0_#2B2118]'
                             : 'bg-white border-transparent hover:border-[#D5C3AA]'
                         }`}
                       >
-                        <div className="w-9 h-9 flex items-center justify-center">
-                          <SpriteAnimator
+                        <div className="w-[3cqw] h-[3cqw] flex items-center justify-center">
+                          <PaperCutout
                             src={charOpt.spriteUrl}
                             alt={charOpt.defaultName}
-                            aspectRatio={charOpt.aspectRatio}
-                            animate={false}
-                            className="h-full"
+                            className="w-full h-full"
+                            withShadow={false}
                           />
                         </div>
-                        <span className="text-[10px] font-bold text-[#2B2118] mt-0.5 truncate max-w-full">
+                        <span
+                          className="font-bold text-[#2B2118] mt-[0.2cqh] truncate max-w-full"
+                          style={{ fontSize: 'clamp(7px, 0.85cqw, 11px)' }}
+                        >
                           {charOpt.defaultName}
                         </span>
                       </button>
@@ -540,93 +587,72 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   })}
                 </div>
               </div>
-
-              <div>
-                <span className="block text-xs font-bold text-[#5C4B3B] mb-1.5">
-                  Warna Indikator
-                </span>
-                <div className="flex items-center justify-between gap-1.5">
-                  {COLOR_PALETTE.map((col) => {
-                    const active = onlineProfile.color === col.hex;
-                    return (
-                      <button
-                        key={col.hex}
-                        type="button"
-                        onClick={() =>
-                          updateOnlineProfileField({
-                            color: col.hex,
-                            colorName: col.name,
-                          })
-                        }
-                        aria-label={col.name}
-                        className={`w-7 h-7 rounded-full border-2 cursor-pointer transition-transform ${
-                          active
-                            ? 'border-[#2B2118] scale-115 ring-2 ring-sky-300'
-                            : 'border-[#2B2118]/40 hover:scale-105'
-                        }`}
-                        style={{ backgroundColor: col.hex }}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
             </div>
 
             {/* Right: Buat Room / Gabung Room */}
-            <div className="cartoon-box bg-white rounded-2xl p-4 sm:p-5 space-y-4">
+            <div className="cartoon-box bg-white rounded-[1.4cqw] p-[1.6cqw] space-y-[1.4cqh]">
               {onlineState.role === null ? (
                 <>
-                  <div className="grid grid-cols-2 gap-2 bg-[#FFF4E0] p-1 rounded-xl border-2 border-[#2B2118]">
+                  <div className="grid grid-cols-2 gap-[0.6cqw] bg-[#FFF4E0] p-[0.35cqw] rounded-[0.9cqw] border-[1.5px] border-[#2B2118]">
                     <button
                       type="button"
                       onClick={() => setOnlineAction('host')}
-                      className={`py-2 px-3 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                      className={`py-[0.8cqh] px-[1cqw] rounded-[0.65cqw] font-bold inline-flex items-center justify-center gap-[0.5cqw] cursor-pointer ${
                         onlineAction === 'host'
                           ? 'bg-sky-600 text-white shadow-sm'
                           : 'text-[#5C4B3B] hover:bg-sky-50'
                       }`}
+                      style={{ fontSize: 'clamp(9px, 1.15cqw, 14px)' }}
                     >
-                      <PlusCircle className="w-4 h-4" />
+                      <PlusCircle className="w-[1.2cqw] h-[1.2cqw]" />
                       <span>Buat Room (Host)</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setOnlineAction('join')}
-                      className={`py-2 px-3 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                      className={`py-[0.8cqh] px-[1cqw] rounded-[0.65cqw] font-bold inline-flex items-center justify-center gap-[0.5cqw] cursor-pointer ${
                         onlineAction === 'join'
                           ? 'bg-emerald-600 text-white shadow-sm'
                           : 'text-[#5C4B3B] hover:bg-emerald-50'
                       }`}
+                      style={{ fontSize: 'clamp(9px, 1.15cqw, 14px)' }}
                     >
-                      <LogIn className="w-4 h-4" />
+                      <LogIn className="w-[1.2cqw] h-[1.2cqw]" />
                       <span>Gabung Room</span>
                     </button>
                   </div>
 
                   {onlineState.status === 'error' && onlineState.errorMsg && (
-                    <div className="p-3 rounded-xl bg-rose-50 border-2 border-rose-400 text-rose-800 text-xs font-bold flex items-center gap-2">
-                      <XCircle className="w-4 h-4 shrink-0" />
+                    <div
+                      className="p-[1cqw] rounded-[0.8cqw] bg-rose-50 border-[1.5px] border-rose-400 text-rose-800 font-bold flex items-center gap-[0.6cqw]"
+                      style={{ fontSize: 'clamp(8px, 1.05cqw, 13px)' }}
+                    >
+                      <XCircle className="w-[1.3cqw] h-[1.3cqw] shrink-0" />
                       <span>{onlineState.errorMsg}</span>
                     </div>
                   )}
 
                   {onlineAction === 'host' ? (
-                    <div className="space-y-4">
+                    <div className="space-y-[1.4cqh]">
                       <div>
-                        <span className="block text-xs font-bold text-[#5C4B3B] mb-1.5">
+                        <span
+                          className="block font-bold text-[#5C4B3B] mb-[0.5cqh]"
+                          style={{ fontSize: 'clamp(8px, 1cqw, 13px)' }}
+                        >
                           Modal Awal Permainan
                         </span>
-                        <div className="flex flex-wrap gap-1.5 bg-[#FFF4E0] p-1 rounded-xl border-2 border-[#2B2118]">
+                        <div className="flex gap-[0.4cqw] bg-[#FFF4E0] p-[0.3cqw] rounded-[0.8cqw] border-[1.5px] border-[#2B2118]">
                           {STARTING_MONEY_OPTIONS.map((opt) => (
                             <button
                               key={opt.value}
                               type="button"
                               onClick={() => setStartingMoney(opt.value)}
-                              className={`flex-1 px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer tabular-nums whitespace-nowrap ${
+                              className={`flex-1 px-[0.7cqw] py-[0.6cqh] rounded-[0.6cqw] font-bold cursor-pointer tabular-nums whitespace-nowrap ${
                                 startingMoney === opt.value
                                   ? 'bg-emerald-600 text-white'
                                   : 'text-[#5C4B3B] hover:bg-emerald-100'
                               }`}
+                              style={{ fontSize: 'clamp(8px, 1.05cqw, 13px)' }}
                             >
                               {formatRupiah(opt.value)}
                             </button>
@@ -634,8 +660,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         </div>
                       </div>
 
-                      <div className="p-3.5 rounded-xl bg-sky-50 border-2 border-sky-200 text-xs text-sky-950 leading-relaxed">
-                        Koneksi menggunakan <strong>PeerJS WebRTC Peer-to-Peer</strong> tanpa perlu setup server atau API key. Buat room lalu bagikan <strong>Kode Room 5 karakter</strong> ke HP anggota keluarga lain!
+                      <div
+                        className="p-[1cqw] rounded-[0.9cqw] bg-sky-50 border border-sky-200 text-sky-950 leading-relaxed"
+                        style={{ fontSize: 'clamp(8px, 1.05cqw, 13px)' }}
+                      >
+                        Koneksi menggunakan <strong>PeerJS WebRTC Peer-to-Peer</strong> tanpa server tambahan. Buat room lalu bagikan <strong>Kode Room 5 karakter</strong> ke HP keluarga lain!
                       </div>
 
                       <button
@@ -646,32 +675,38 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                           onCreateOnlineRoom(
                             {
                               ...onlineProfile,
-                              name: onlineProfile.name.trim() || 'Host',
+                              name:
+                                sanitizePlayerName(onlineProfile.name).trim() ||
+                                onlineCharMeta.defaultName,
+                              color: onlineCharMeta.color,
+                              colorName: onlineCharMeta.colorName,
                             },
                             startingMoney
                           );
                         }}
-                        className="cartoon-btn w-full py-3 px-5 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:bg-slate-300 text-white font-display text-base font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                        className="cartoon-btn w-full py-[1.1cqh] px-[1.5cqw] rounded-[0.9cqw] bg-sky-600 hover:bg-sky-700 disabled:bg-slate-300 text-white font-display font-bold inline-flex items-center justify-center gap-[0.6cqw] cursor-pointer"
+                        style={{ fontSize: 'clamp(10px, 1.3cqw, 17px)' }}
                       >
                         {onlineState.status === 'connecting' ? (
                           <>
-                            <Loader2 className="w-5 h-5 animate-spin" />
+                            <Loader2 className="w-[1.4cqw] h-[1.4cqw] animate-spin" />
                             <span>Membuat Room...</span>
                           </>
                         ) : (
                           <>
-                            <PlusCircle className="w-5 h-5" />
+                            <PlusCircle className="w-[1.4cqw] h-[1.4cqw]" />
                             <span>Buat Room Online</span>
                           </>
                         )}
                       </button>
                     </div>
                   ) : (
-                    <div className="space-y-4">
+                    <div className="space-y-[1.4cqh]">
                       <div>
                         <label
                           htmlFor="join-room-code"
-                          className="block text-xs font-bold text-[#5C4B3B] mb-1"
+                          className="block font-bold text-[#5C4B3B] mb-[0.5cqh]"
+                          style={{ fontSize: 'clamp(8px, 1cqw, 13px)' }}
                         >
                           Masukkan Kode Room (5 Karakter)
                         </label>
@@ -681,10 +716,13 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                           maxLength={5}
                           value={joinCode}
                           onChange={(e) =>
-                            setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
+                            setJoinCode(
+                              e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')
+                            )
                           }
                           placeholder="Contoh: K9M4P"
-                          className="w-full px-4 py-3 rounded-xl border-2 border-[#2B2118] bg-[#FFFDF9] font-display text-xl font-bold tracking-[0.25em] text-center uppercase text-[#2B2118] focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                          className="w-full px-[1.2cqw] py-[1cqh] rounded-[0.9cqw] border-[1.5px] border-[#2B2118] bg-[#FFFDF9] font-display font-bold tracking-[0.25em] text-center uppercase text-[#2B2118] focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                          style={{ fontSize: 'clamp(12px, 1.7cqw, 22px)' }}
                         />
                       </div>
 
@@ -698,19 +736,24 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                           void soundEngine.unlockAndConfirm();
                           onJoinOnlineRoom(joinCode.trim().toUpperCase(), {
                             ...onlineProfile,
-                            name: onlineProfile.name.trim() || 'Pemain',
+                            name:
+                              sanitizePlayerName(onlineProfile.name).trim() ||
+                              onlineCharMeta.defaultName,
+                            color: onlineCharMeta.color,
+                            colorName: onlineCharMeta.colorName,
                           });
                         }}
-                        className="cartoon-btn w-full py-3 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 text-white font-display text-base font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
+                        className="cartoon-btn w-full py-[1.1cqh] px-[1.5cqw] rounded-[0.9cqw] bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 text-white font-display font-bold inline-flex items-center justify-center gap-[0.6cqw] cursor-pointer disabled:cursor-not-allowed"
+                        style={{ fontSize: 'clamp(10px, 1.3cqw, 17px)' }}
                       >
                         {onlineState.status === 'connecting' ? (
                           <>
-                            <Loader2 className="w-5 h-5 animate-spin" />
+                            <Loader2 className="w-[1.4cqw] h-[1.4cqw] animate-spin" />
                             <span>Menghubungkan ke Room...</span>
                           </>
                         ) : (
                           <>
-                            <LogIn className="w-5 h-5" />
+                            <LogIn className="w-[1.4cqw] h-[1.4cqw]" />
                             <span>Gabung Room</span>
                           </>
                         )}
@@ -719,42 +762,49 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   )}
                 </>
               ) : (
-                /* Active Waiting Room (Host or Client) */
-                <div className="space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FFF4E0] border-2 border-[#2B2118] rounded-2xl p-4">
+                /* Active Waiting Room */
+                <div className="space-y-[1.2cqh]">
+                  <div className="flex items-center justify-between gap-[1cqw] bg-[#FFF4E0] border-[1.5px] border-[#2B2118] rounded-[1cqw] px-[1.4cqw] py-[1cqh]">
                     <div>
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-[#6B5847]">
+                      <div
+                        className="font-bold uppercase tracking-wider text-[#6B5847]"
+                        style={{ fontSize: 'clamp(7px, 0.9cqw, 11px)' }}
+                      >
                         Kode Room Online
                       </div>
-                      <div className="font-display text-3xl font-bold tracking-[0.2em] text-sky-700">
+                      <div
+                        className="font-display font-bold tracking-[0.2em] text-sky-700"
+                        style={{ fontSize: 'clamp(15px, 2.2cqw, 30px)' }}
+                      >
                         {onlineState.roomCode}
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={handleCopyCode}
-                      className="cartoon-btn px-4 py-2 rounded-xl bg-white hover:bg-amber-50 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="cartoon-btn px-[1.1cqw] py-[0.7cqh] rounded-[0.8cqw] bg-white hover:bg-amber-50 font-extrabold inline-flex items-center gap-[0.4cqw] cursor-pointer"
+                      style={{ fontSize: 'clamp(8px, 1.05cqw, 13px)' }}
                     >
                       {copied ? (
                         <>
-                          <Check className="w-4 h-4 text-emerald-600" />
+                          <Check className="w-[1.2cqw] h-[1.2cqw] text-emerald-600" />
                           <span>Tersalin!</span>
                         </>
                       ) : (
                         <>
-                          <Copy className="w-4 h-4 text-sky-700" />
+                          <Copy className="w-[1.2cqw] h-[1.2cqw] text-sky-700" />
                           <span>Salin Kode</span>
                         </>
                       )}
                     </button>
                   </div>
 
-                  {/* Connected Players List */}
                   <div>
-                    <div className="flex items-center justify-between text-xs font-bold text-[#5C4B3B] mb-2">
-                      <span>
-                        Pemain di Room ({onlineState.members.length}/4)
-                      </span>
+                    <div
+                      className="flex items-center justify-between font-bold text-[#5C4B3B] mb-[0.6cqh]"
+                      style={{ fontSize: 'clamp(8px, 1cqw, 13px)' }}
+                    >
+                      <span>Pemain di Room ({onlineState.members.length}/4)</span>
                       <span className="text-emerald-700">
                         {onlineState.role === 'host'
                           ? 'Kamu Host'
@@ -762,7 +812,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       </span>
                     </div>
 
-                    <div className="space-y-2">
+                    <div className="grid grid-cols-2 gap-[0.7cqw]">
                       {onlineState.members.map((member) => {
                         const cMeta =
                           CHARACTER_LIST.find((c) => c.id === member.character) ||
@@ -770,45 +820,45 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         return (
                           <div
                             key={member.peerId}
-                            className="flex items-center justify-between p-2.5 rounded-xl border-2 border-[#EADBC4] bg-[#FFFDF8]"
+                            className="flex items-center justify-between p-[0.7cqw] rounded-[0.9cqw] border border-[#EADBC4] bg-[#FFFDF8]"
                           >
-                            <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="flex items-center gap-[0.7cqw] min-w-0">
                               <div
-                                className="w-10 h-10 rounded-full bg-amber-50/70 flex items-center justify-center p-1 shrink-0"
-                                style={{ border: `2.5px solid ${member.color}` }}
+                                className="w-[2.8cqw] h-[2.8cqw] rounded-full bg-amber-50/70 flex items-center justify-center p-[0.25cqw] shrink-0 overflow-hidden"
+                                style={{ border: `2px solid ${member.color}` }}
                               >
-                                <SpriteAnimator
+                                <PaperCutout
                                   src={cMeta.spriteUrl}
                                   alt={cMeta.defaultName}
-                                  aspectRatio={cMeta.aspectRatio}
-                                  animate={false}
-                                  className="h-full"
+                                  className="w-full h-full"
+                                  withShadow={false}
                                 />
                               </div>
                               <div className="min-w-0">
-                                <div className="font-bold text-sm text-[#2B2118] truncate">
+                                <div
+                                  className="font-bold text-[#2B2118] truncate"
+                                  style={{ fontSize: 'clamp(8px, 1.05cqw, 14px)' }}
+                                >
                                   {member.name}
                                   {member.playerId === onlineState.localPlayerId &&
                                     ' (Kamu)'}
                                 </div>
-                                <div className="text-[11px] text-[#6B5847]">
+                                <div
+                                  className="text-[#6B5847]"
+                                  style={{ fontSize: 'clamp(7px, 0.9cqw, 11px)' }}
+                                >
                                   {cMeta.defaultName}
-                                  {member.isHost ? ' · Host Room' : ''}
+                                  {member.isHost ? ' · Host' : ''}
                                 </div>
                               </div>
                             </div>
-
-                            <span
-                              className="w-3.5 h-3.5 rounded-full border border-[#2B2118] shrink-0"
-                              style={{ backgroundColor: member.color }}
-                            />
                           </div>
                         );
                       })}
                     </div>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+                  <div className="flex gap-[0.8cqw] pt-[0.4cqh]">
                     {onlineState.role === 'host' ? (
                       <button
                         type="button"
@@ -817,9 +867,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                           void soundEngine.unlockAndConfirm();
                           onStartOnlineGame();
                         }}
-                        className="cartoon-btn flex-1 py-3 px-5 rounded-xl bg-orange-500 hover:bg-orange-600 disabled:bg-slate-300 disabled:text-slate-500 text-white font-display text-base font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
+                        className="cartoon-btn flex-1 py-[1cqh] px-[1.4cqw] rounded-[0.9cqw] bg-orange-500 hover:bg-orange-600 disabled:bg-slate-300 disabled:text-slate-500 text-white font-display font-bold inline-flex items-center justify-center gap-[0.5cqw] cursor-pointer disabled:cursor-not-allowed"
+                        style={{ fontSize: 'clamp(9px, 1.25cqw, 16px)' }}
                       >
-                        <Play className="w-5 h-5 fill-current" />
+                        <Play className="w-[1.3cqw] h-[1.3cqw] fill-current" />
                         <span>
                           {onlineState.members.length < 2
                             ? 'Menunggu Minimal 2 Pemain...'
@@ -827,7 +878,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         </span>
                       </button>
                     ) : (
-                      <div className="flex-1 py-3 px-4 rounded-xl bg-sky-50 border-2 border-sky-300 text-sky-900 text-xs sm:text-sm font-bold text-center">
+                      <div
+                        className="flex-1 py-[1cqh] px-[1.2cqw] rounded-[0.9cqw] bg-sky-50 border border-sky-300 text-sky-900 font-bold text-center"
+                        style={{ fontSize: 'clamp(9px, 1.1cqw, 14px)' }}
+                      >
                         Menunggu Host memulai permainan...
                       </div>
                     )}
@@ -835,7 +889,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     <button
                       type="button"
                       onClick={onLeaveOnlineRoom}
-                      className="cartoon-btn py-3 px-4 rounded-xl bg-white hover:bg-rose-50 text-rose-700 text-xs sm:text-sm font-extrabold cursor-pointer"
+                      className="cartoon-btn py-[1cqh] px-[1.2cqw] rounded-[0.9cqw] bg-white hover:bg-rose-50 text-rose-700 font-extrabold cursor-pointer"
+                      style={{ fontSize: 'clamp(9px, 1.1cqw, 14px)' }}
                     >
                       Keluar Room
                     </button>
@@ -847,7 +902,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         )}
 
         {/* Developer Identity Footer */}
-        <footer className="mt-6 pt-3 border-t-2 border-[#EADBC4] text-center text-xs sm:text-sm font-bold text-[#6B5847]">
+        <footer
+          className="pt-[1cqh] border-t border-[#EADBC4] text-center font-bold text-[#6B5847]"
+          style={{ fontSize: 'clamp(8px, 1.1cqw, 14px)' }}
+        >
           Pengembang Gim: <span className="text-[#2B2118] font-extrabold">Irham Halik</span>
         </footer>
       </div>

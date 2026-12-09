@@ -122,8 +122,8 @@ function synthSegmentsToWavUrl(segments: ToneSegment[], totalDurationSec: number
 }
 
 function buildBgmWavDataUrl(): string {
-  // Cheerful bouncy 16-beat family board game loop (~3.68s seamless)
-  // Frequencies kept in phone-speaker-friendly 350Hz - 1100Hz range
+  // Cheerful, relaxed upbeat marimba/acoustic cartoon loop (~7.04s seamless)
+  // Frequencies sit cleanly in mobile-speaker-friendly 260Hz - 988Hz range
   const stepDur = 0.22;
   const melody = [
     523.25, 0, 659.25, 783.99,
@@ -145,27 +145,50 @@ function buildBgmWavDataUrl(): string {
     392.0, 0, 440.0, 0,
     349.23, 0, 392.0, 0,
   ];
+  const bassPulse = [
+    261.63, 0, 0, 0,
+    261.63, 0, 0, 0,
+    220.0, 0, 0, 0,
+    293.66, 0, 261.63, 0,
+    261.63, 0, 0, 0,
+    349.23, 0, 0, 0,
+    261.63, 0, 293.66, 0,
+    261.63, 0, 0, 0,
+  ];
 
   const segments: ToneSegment[] = [];
   for (let i = 0; i < melody.length; i++) {
     const t = i * stepDur;
     if (melody[i] > 0) {
+      // Bright marimba pluck
       segments.push({
         t,
-        d: 0.19,
+        d: 0.18,
         f0: melody[i],
         wave: 'triangle',
-        amp: 0.42,
-        decay: 2.8,
+        amp: 0.44,
+        decay: 3.4,
       });
     }
     if (harmony[i] > 0) {
+      // Soft acoustic chordal warmth
       segments.push({
         t,
         d: 0.2,
         f0: harmony[i],
         wave: 'triangle',
-        amp: 0.25,
+        amp: 0.24,
+        decay: 2.5,
+      });
+    }
+    if (bassPulse[i] > 0) {
+      // Gentle rhythmic acoustic bass pulse
+      segments.push({
+        t,
+        d: 0.24,
+        f0: bassPulse[i],
+        wave: 'triangle',
+        amp: 0.22,
         decay: 2.2,
       });
     }
@@ -187,9 +210,9 @@ type SfxKey =
   | 'trap_place'
   | 'whoosh'
   | 'impact_sendal'
-  | 'impact_bantal'
-  | 'impact_kertas'
-  | 'impact_kacang'
+  | 'impact_pot'
+  | 'impact_bunga'
+  | 'impact_palu'
   | 'chat'
   | 'surprise'
   | 'victory';
@@ -203,6 +226,7 @@ class SoundEngine {
   private silentWavUrl: string | null = null;
   private bgmAudio: HTMLAudioElement | null = null;
   private bgmPlaying = false;
+  private bgmRetryAttached = false;
   private unlocked = false;
 
   constructor() {
@@ -330,37 +354,37 @@ class SoundEngine {
       0.2
     );
 
-    // 12. Prop impacts (Sendal Jepit, Bantal Sofa, Gumpalan Kertas, Kacang Kulit)
+    // 12. Prop impacts (Sendal, Pot, Bunga, Palu) - plak / boing cartoon sounds
     this.wavCache.impact_sendal = synthSegmentsToWavUrl(
       [
-        { t: 0.0, d: 0.1, f0: 0, wave: 'noise', amp: 0.85, decay: 4.5 },
-        { t: 0.0, d: 0.14, f0: 640, f1: 240, wave: 'square', amp: 0.9, decay: 3.5 },
+        { t: 0.0, d: 0.09, f0: 0, wave: 'noise', amp: 0.88, decay: 4.6 },
+        { t: 0.0, d: 0.14, f0: 660, f1: 230, wave: 'square', amp: 0.9, decay: 3.4 },
       ],
       0.16
     );
 
-    this.wavCache.impact_bantal = synthSegmentsToWavUrl(
+    this.wavCache.impact_pot = synthSegmentsToWavUrl(
       [
-        { t: 0.0, d: 0.16, f0: 460, f1: 350, wave: 'triangle', amp: 0.88, decay: 2.8 },
-        { t: 0.04, d: 0.12, f0: 0, wave: 'noise', amp: 0.55, decay: 4.2 },
+        { t: 0.0, d: 0.1, f0: 520, f1: 240, wave: 'square', amp: 0.88, decay: 3.6 },
+        { t: 0.06, d: 0.16, f0: 360, f1: 680, wave: 'triangle', amp: 0.84, decay: 2.5 },
       ],
-      0.2
+      0.24
     );
 
-    this.wavCache.impact_kertas = synthSegmentsToWavUrl(
+    this.wavCache.impact_bunga = synthSegmentsToWavUrl(
       [
-        { t: 0.0, d: 0.09, f0: 880, f1: 520, wave: 'triangle', amp: 0.85, decay: 4.2 },
-        { t: 0.03, d: 0.07, f0: 0, wave: 'noise', amp: 0.45, decay: 5.0 },
+        { t: 0.0, d: 0.09, f0: 420, f1: 880, wave: 'triangle', amp: 0.88, decay: 2.6 },
+        { t: 0.09, d: 0.12, f0: 880, f1: 520, wave: 'triangle', amp: 0.84, decay: 2.8 },
       ],
-      0.12
+      0.22
     );
 
-    this.wavCache.impact_kacang = synthSegmentsToWavUrl(
+    this.wavCache.impact_palu = synthSegmentsToWavUrl(
       [
-        { t: 0.0, d: 0.055, f0: 1050, f1: 720, wave: 'square', amp: 0.82, decay: 4.0 },
-        { t: 0.06, d: 0.07, f0: 1180, f1: 780, wave: 'triangle', amp: 0.86, decay: 3.6 },
+        { t: 0.0, d: 0.08, f0: 420, f1: 180, wave: 'square', amp: 0.92, decay: 3.8 },
+        { t: 0.06, d: 0.16, f0: 340, f1: 760, wave: 'triangle', amp: 0.86, decay: 2.4 },
       ],
-      0.15
+      0.24
     );
 
     // Chat notification pop
@@ -392,14 +416,38 @@ class SoundEngine {
     );
   }
 
+  private activeSfxAudios = new Set<HTMLAudioElement>();
+
   private playWavUrl(wavUrl: string | undefined, volume = 1.0) {
     if (this.muted || !wavUrl || typeof Audio === 'undefined') return;
     try {
+      // Cap concurrent overlapping SFX elements to keep mobile memory low
+      if (this.activeSfxAudios.size >= 8) {
+        const oldest = this.activeSfxAudios.values().next().value;
+        if (oldest) {
+          oldest.pause();
+          oldest.onended = null;
+          oldest.onerror = null;
+          oldest.removeAttribute('src');
+          this.activeSfxAudios.delete(oldest);
+        }
+      }
+
       const snd = new Audio(wavUrl);
       snd.volume = Math.max(0, Math.min(1, volume));
+      const cleanup = () => {
+        snd.onended = null;
+        snd.onerror = null;
+        snd.removeAttribute('src');
+        this.activeSfxAudios.delete(snd);
+      };
+      snd.onended = cleanup;
+      snd.onerror = cleanup;
+      this.activeSfxAudios.add(snd);
+
       const p = snd.play();
       if (p && typeof p.catch === 'function') {
-        p.catch(() => {});
+        p.catch(cleanup);
       }
     } catch {
       // Ignore playback errors before gesture or if interrupted
@@ -457,6 +505,26 @@ class SoundEngine {
     return this.unlocked;
   }
 
+  private attachBgmAutoplayRetry() {
+    if (this.bgmRetryAttached || typeof document === 'undefined') return;
+    this.bgmRetryAttached = true;
+
+    const retry = () => {
+      this.bgmRetryAttached = false;
+      document.removeEventListener('pointerdown', retry);
+      document.removeEventListener('touchstart', retry);
+      document.removeEventListener('click', retry);
+      if (this.bgmPlaying && !this.muted) {
+        this.startBacksound();
+      }
+    };
+
+    const opts: AddEventListenerOptions = { passive: true, once: true };
+    document.addEventListener('pointerdown', retry, opts);
+    document.addEventListener('touchstart', retry, opts);
+    document.addEventListener('click', retry, opts);
+  }
+
   private ensureAndPlayBgmElement() {
     if (this.muted || !this.bgmPlaying || typeof Audio === 'undefined') return;
     if (!this.bgmWavUrl) {
@@ -470,7 +538,10 @@ class SoundEngine {
     if (this.bgmAudio.paused) {
       const p = this.bgmAudio.play();
       if (p && typeof p.catch === 'function') {
-        p.catch(() => {});
+        p.catch(() => {
+          // Silently handle mobile/desktop autoplay restriction and start on first Lobby touch/click
+          this.attachBgmAutoplayRetry();
+        });
       }
     }
   }
@@ -486,11 +557,15 @@ class SoundEngine {
     }
   }
 
-  public startBgm() {
+  public startBacksound() {
     this.bgmPlaying = true;
     if (!this.muted) {
       this.ensureAndPlayBgmElement();
     }
+  }
+
+  public startBgm() {
+    this.startBacksound();
   }
 
   public stopBgm() {
@@ -547,9 +622,9 @@ class SoundEngine {
 
   public playPropImpact(prop: ThrowablePropType) {
     if (prop === 'sendal') this.playSfxKey('impact_sendal');
-    else if (prop === 'bantal') this.playSfxKey('impact_bantal');
-    else if (prop === 'kertas') this.playSfxKey('impact_kertas');
-    else this.playSfxKey('impact_kacang');
+    else if (prop === 'pot') this.playSfxKey('impact_pot');
+    else if (prop === 'bunga') this.playSfxKey('impact_bunga');
+    else this.playSfxKey('impact_palu');
   }
 
   public playChatPop() {

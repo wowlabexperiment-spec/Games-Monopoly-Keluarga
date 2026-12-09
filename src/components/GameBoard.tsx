@@ -4,13 +4,25 @@ import {
   FloatingDelta,
   Player,
   PropertyState,
+  ThrowablePropType,
   TileDefinition,
   TrapOnBoard,
   TrapType,
 } from '../types/game';
 import { formatCompactRupiah, formatRupiah } from '../utils/format';
-import { SpriteAnimator } from './SpriteAnimator';
-import { Coins, Star, Crosshair, Dices, KeyRound, Lock } from 'lucide-react';
+import { getResolvedAssetUrl } from '../utils/assetLoader';
+import { PaperCutout } from './PaperCutout';
+import { PropCartoonIcon, THROW_PROPS } from './ThrowPropsLayer';
+import {
+  Coins,
+  Star,
+  Crosshair,
+  Dices,
+  KeyRound,
+  Lock,
+  Menu,
+  Banknote,
+} from 'lucide-react';
 
 interface GameBoardProps {
   players: Player[];
@@ -32,10 +44,18 @@ interface GameBoardProps {
   screenShake: boolean;
   floatingDeltas: FloatingDelta[];
   hitReactions: Record<number, string>;
+  unreadChatCount: number;
+  onOpenMenu: () => void;
   onRollDice: () => void;
   onPayJailFine: () => void;
   onTileClick: (tile: TileDefinition) => void;
   onCancelTrapMode: () => void;
+  onThrowProp: (
+    fromPlayerId: number,
+    toPlayerId: number,
+    prop: ThrowablePropType,
+    originElement: HTMLElement | null
+  ) => void;
 }
 
 const DiceFace: React.FC<{ value: number; rolling: boolean }> = ({ value, rolling }) => {
@@ -51,7 +71,7 @@ const DiceFace: React.FC<{ value: number; rolling: boolean }> = ({ value, rollin
 
   return (
     <div
-      className={`w-6 h-6 sm:w-10 sm:h-10 md:w-12 md:h-12 rounded-md sm:rounded-xl bg-white border-2 sm:border-[2.5px] border-[#2B2118] shadow-[0_2px_0_#2B2118] sm:shadow-[0_3px_0_#2B2118] p-1 sm:p-1.5 md:p-2 grid grid-cols-3 grid-rows-3 gap-0.5 ${
+      className={`w-[3.4cqw] h-[3.4cqw] rounded-[0.75cqw] bg-white border-[0.18cqw] border-[#2B2118] shadow-[0_0.35cqh_0_#2B2118] p-[0.42cqw] grid grid-cols-3 grid-rows-3 gap-[0.12cqw] ${
         rolling ? 'animate-dice-tumble' : ''
       }`}
     >
@@ -61,7 +81,7 @@ const DiceFace: React.FC<{ value: number; rolling: boolean }> = ({ value, rollin
           <div key={idx} className="flex items-center justify-center">
             {hasPip && (
               <span
-                className={`w-1 h-1 sm:w-1.5 sm:h-1.5 md:w-2 md:h-2 rounded-full ${
+                className={`w-[0.58cqw] h-[0.58cqw] rounded-full ${
                   value === 1 ? 'bg-red-600' : 'bg-[#2B2118]'
                 }`}
               />
@@ -106,6 +126,19 @@ function getTileRect(tile: TileDefinition) {
   return { leftPct, topPct, widthPct, heightPct };
 }
 
+// Coral-red strips on board_v3.jpg look sharpest with white text; pastel yellow/sky/orange/green strips use deep espresso black
+const CORAL_RED_STRIP_TILE_IDS = new Set<number>([3, 8, 12, 16, 20, 22, 27]);
+
+function isHexColorDark(hex: string): boolean {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return false;
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return lum < 0.34;
+}
+
 export const GameBoard: React.FC<GameBoardProps> = ({
   players,
   currentPlayerId,
@@ -126,33 +159,36 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   screenShake,
   floatingDeltas,
   hitReactions,
+  unreadChatCount,
+  onOpenMenu,
   onRollDice,
   onPayJailFine,
   onTileClick,
   onCancelTrapMode,
+  onThrowProp,
 }) => {
   const [boardImgFailed, setBoardImgFailed] = useState(false);
-  const wrapperRef = useRef<HTMLDivElement | null>(null);
-  const [boardSize, setBoardSize] = useState<{ width: number; height: number } | null>(
-    null
-  );
+  const [throwPopupPlayerId, setThrowPopupPlayerId] = useState<number | null>(null);
+  const boardRef = useRef<HTMLDivElement | null>(null);
+  const [boardSize, setBoardSize] = useState<{ width: number; height: number }>({
+    width: 1280,
+    height: 720,
+  });
 
   useEffect(() => {
-    const el = wrapperRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const ASPECT = 2752 / 1536;
+    const el = boardRef.current;
+    if (!el) return;
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-      let w = rect.width;
-      let h = w / ASPECT;
-      if (h > rect.height) {
-        h = rect.height;
-        w = h * ASPECT;
+      if (rect.width > 0 && rect.height > 0) {
+        setBoardSize({ width: rect.width, height: rect.height });
       }
-      setBoardSize({ width: Math.floor(w), height: Math.floor(h) });
     };
     updateSize();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', updateSize);
+      return () => window.removeEventListener('resize', updateSize);
+    }
     const obs = new ResizeObserver(updateSize);
     obs.observe(el);
     window.addEventListener('resize', updateSize);
@@ -175,38 +211,81 @@ export const GameBoard: React.FC<GameBoardProps> = ({
 
   const activePlayers = players.filter((p) => !p.bankrupt);
 
-  const getPawnOffset = (player: Player) => {
+  const localPlayerObj =
+    isOnlineMode && localPlayerId !== null
+      ? players.find((p) => p.id === localPlayerId && !p.bankrupt)
+      : undefined;
+  const throwerId: number | null = isOnlineMode
+    ? localPlayerObj?.id ?? null
+    : currentPlayer && !currentPlayer.bankrupt
+    ? currentPlayer.id
+    : null;
+
+  useEffect(() => {
+    if (placingTrapType) {
+      setThrowPopupPlayerId(null);
+    }
+  }, [placingTrapType]);
+
+  useEffect(() => {
+    if (throwPopupPlayerId === null) return;
+    const stillValid = activePlayers.some(
+      (p) => p.id === throwPopupPlayerId && p.id !== throwerId
+    );
+    if (!stillValid) {
+      setThrowPopupPlayerId(null);
+    }
+  }, [activePlayers, throwPopupPlayerId, throwerId]);
+
+  useEffect(() => {
+    if (throwPopupPlayerId === null) return;
+    const handlePointerDownOutside = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest('[data-throw-popup]') || target.closest('[data-opponent-pawn]')) {
+        return;
+      }
+      setThrowPopupPlayerId(null);
+    };
+    document.addEventListener('pointerdown', handlePointerDownOutside, { passive: true });
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDownOutside);
+    };
+  }, [throwPopupPlayerId]);
+
+  const getPawnOffsetFactor = (player: Player) => {
     const sameTile = activePlayers.filter((p) => p.position === player.position);
     if (sameTile.length <= 1) return { dx: 0, dy: 0 };
     const index = sameTile.findIndex((p) => p.id === player.id);
     const offsets = [
-      { dx: -24, dy: -14 },
-      { dx: 24, dy: -14 },
-      { dx: -24, dy: 16 },
-      { dx: 24, dy: 16 },
+      { dx: -0.017, dy: -0.016 },
+      { dx: 0.017, dy: -0.016 },
+      { dx: -0.017, dy: 0.018 },
+      { dx: 0.017, dy: 0.018 },
     ];
     return offsets[index % offsets.length];
   };
 
+  const boardImgUrl = getResolvedAssetUrl(ASSETS.BOARD_IMG);
+  const throwPopupTarget =
+    throwPopupPlayerId !== null
+      ? activePlayers.find((p) => p.id === throwPopupPlayerId) ?? null
+      : null;
+
   return (
-    <div
-      ref={wrapperRef}
-      className="w-full h-full flex items-center justify-center min-h-0 min-w-0"
-    >
+    <div className="w-full h-full flex items-center justify-center bg-[#231912] relative overflow-hidden select-none">
+
+      {/* Main Board Stage locked to board_v3.jpg aspect inside 16:9 */}
       <div
-        className={`relative aspect-[2752/1536] rounded-xl sm:rounded-2xl overflow-hidden cartoon-box bg-[#F0E0C6] select-none ${
+        ref={boardRef}
+        className={`relative h-full max-w-full aspect-[2752/1536] overflow-hidden bg-[#F0E0C6] ${
           screenShake ? 'animate-screen-shake' : ''
         }`}
-        style={
-          boardSize
-            ? { width: `${boardSize.width}px`, height: `${boardSize.height}px` }
-            : { width: '100%' }
-        }
       >
         {/* Background Board Artwork (board_v3.jpg) */}
         {!boardImgFailed ? (
           <img
-            src={ASSETS.BOARD_IMG}
+            src={boardImgUrl}
             alt="Papan Monopoli Drama Keluarga"
             referrerPolicy="no-referrer"
             draggable={false}
@@ -244,14 +323,30 @@ export const GameBoard: React.FC<GameBoardProps> = ({
           const isLeftEdge = !isCorner && tile.gridCol === 0;
           const isRightEdge = !isCorner && tile.gridCol === 10;
 
-          // Keep safe inset inside each tile so color strips on board_v3.jpg are never covered
-          const safeInsetStyle: React.CSSProperties = isCorner
+          const useLightTextOnStrip = owner
+            ? isHexColorDark(owner.color)
+            : CORAL_RED_STRIP_TILE_IDS.has(tile.id);
+
+          const stripTextColor = useLightTextOnStrip ? '#FFFFFF' : '#1A120B';
+          const stripTextShadow = useLightTextOnStrip
+            ? '0 1px 1px rgba(26, 18, 11, 0.55)'
+            : 'none';
+
+          // Cream body area (leaves colored header strip dedicated solely to the tile name)
+          const creamInsetStyle: React.CSSProperties = isCorner
             ? { top: '5%', bottom: '5%', left: '5%', right: '5%' }
             : isLeftEdge
-            ? { top: '4%', bottom: '4%', left: '4%', right: '25%' }
+            ? { top: '4%', bottom: '4%', left: '3.5%', right: '26.5%' }
             : isRightEdge
-            ? { top: '4%', bottom: '4%', left: '25%', right: '4%' }
-            : { top: '25%', bottom: '3.5%', left: '4%', right: '4%' };
+            ? { top: '4%', bottom: '4%', left: '27.5%', right: '3.5%' }
+            : { top: '27.5%', bottom: '3.5%', left: '4%', right: '4%' };
+
+          // Exact colored header strip rectangle on board_v3.jpg
+          const headerStripStyle: React.CSSProperties = isLeftEdge
+            ? { top: '3%', bottom: '3%', left: '77%', right: '2%' }
+            : isRightEdge
+            ? { top: '3%', bottom: '3%', left: '2%', right: '77%' }
+            : { top: '2%', height: '23%', left: '3%', right: '3%' };
 
           return (
             <button
@@ -259,9 +354,9 @@ export const GameBoard: React.FC<GameBoardProps> = ({
               type="button"
               onClick={() => onTileClick(tile)}
               title={`${tile.name}${tile.price ? ` · Harga ${formatRupiah(tile.price)}` : ''}`}
-              className={`absolute overflow-hidden rounded-md sm:rounded-lg text-left transition-all cursor-pointer focus:outline-none ${
+              className={`absolute overflow-hidden rounded-[0.5cqw] text-left transition-colors cursor-pointer focus:outline-none ${
                 validTrapTarget
-                  ? 'z-20 ring-3 ring-amber-400 bg-amber-300/35 hover:bg-amber-300/55 animate-pulse'
+                  ? 'z-20 ring-2 ring-amber-400 bg-amber-300/40 hover:bg-amber-300/60'
                   : 'z-10 hover:bg-white/15'
               }`}
               style={{
@@ -271,50 +366,84 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 height: `${rect.heightPct}%`,
               }}
             >
+              {/* Colored Header Strip (Tile Name sits directly inside the painted strip) */}
+              {!isCorner && (
+                <div
+                  className="absolute flex items-center justify-center overflow-hidden pointer-events-none rounded-[0.2cqw]"
+                  style={{
+                    ...headerStripStyle,
+                    backgroundColor: owner ? owner.color : 'transparent',
+                  }}
+                >
+                  {isSideTile ? (
+                    <span
+                      className="font-extrabold tracking-tight leading-none whitespace-nowrap overflow-hidden text-ellipsis max-h-[94%] select-none"
+                      style={{
+                        writingMode: 'vertical-rl',
+                        transform: isLeftEdge ? 'rotate(180deg)' : undefined,
+                        fontSize: '0.65cqw',
+                        color: stripTextColor,
+                        textShadow: stripTextShadow,
+                      }}
+                    >
+                      {tile.shortName}
+                    </span>
+                  ) : (
+                    <span
+                      className="w-full px-[0.25cqw] text-center font-extrabold tracking-tight leading-tight line-clamp-1 select-none"
+                      style={{
+                        fontSize: '0.67cqw',
+                        color: stripTextColor,
+                        textShadow: stripTextShadow,
+                      }}
+                    >
+                      {tile.shortName}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {/* Cream Interior Area */}
               <div
                 className="absolute flex flex-col items-center justify-between overflow-hidden"
-                style={safeInsetStyle}
+                style={creamInsetStyle}
               >
-                {/* Compact Name Strip */}
-                <div className="w-full shrink-0">
-                  <span
-                    className={`block w-full text-center font-extrabold leading-[1.08] px-0.5 py-[0.5px] rounded truncate shadow-xs ${
-                      isSideTile
-                        ? 'text-[4.5px] sm:text-[7px] md:text-[8px]'
-                        : 'text-[5px] sm:text-[7.5px] md:text-[9px]'
-                    }`}
-                    style={{
-                      backgroundColor: owner
-                        ? owner.color
-                        : tile.kind === 'start'
-                        ? '#0EA5E9'
-                        : tile.kind === 'jail'
-                        ? '#475569'
-                        : tile.kind === 'goto_jail'
-                        ? '#DC2626'
-                        : tile.kind === 'free_parking'
-                        ? '#D97706'
-                        : 'rgba(255, 255, 255, 0.92)',
-                      color:
-                        owner || isCorner ? '#FFFFFF' : '#2B2118',
-                      border: '1px solid #2B2118',
-                    }}
-                  >
-                    {tile.shortName}
-                  </span>
-                </div>
+                {/* Corner Tiles keep their compact corner title pill */}
+                {isCorner && (
+                  <div className="w-full shrink-0">
+                    <span
+                      className="block w-full text-center font-extrabold leading-[1.12] px-[0.2cqw] py-[0.08cqh] rounded-[0.3cqw] truncate"
+                      style={{
+                        fontSize: '0.72cqw',
+                        backgroundColor:
+                          tile.kind === 'start'
+                            ? '#0EA5E9'
+                            : tile.kind === 'jail'
+                            ? '#475569'
+                            : tile.kind === 'goto_jail'
+                            ? '#DC2626'
+                            : '#D97706',
+                        color: '#FFFFFF',
+                        border: '1px solid #2B2118',
+                      }}
+                    >
+                      {tile.shortName}
+                    </span>
+                  </div>
+                )}
 
-                {/* Center HD Emoji Icon (hidden only when a trap sprite occupies tile center) */}
+                {/* Center HD Emoji Icon (hidden only when a trap occupies tile center) */}
                 {!trapMeta && (
                   <div className="flex-1 min-h-0 w-full flex items-center justify-center pointer-events-none select-none overflow-hidden">
                     <span
-                      className={`leading-none drop-shadow-[0_1px_1px_rgba(43,33,24,0.28)] ${
-                        isCorner
-                          ? 'text-sm sm:text-xl md:text-2xl'
+                      className="leading-none"
+                      style={{
+                        fontSize: isCorner
+                          ? '2.3cqw'
                           : isSideTile
-                          ? 'text-[11px] sm:text-base md:text-xl'
-                          : 'text-xs sm:text-lg md:text-2xl'
-                      }`}
+                          ? '1.85cqw'
+                          : '2.05cqw',
+                      }}
                       role="img"
                       aria-hidden="true"
                     >
@@ -323,37 +452,30 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   </div>
                 )}
 
-                {/* Animated Die-Cut Sticker Trap Sprite on Tile */}
+                {/* Static Paper Cut-Out Trap on Tile */}
                 {trapMeta && (
                   <div className="flex-1 min-h-0 w-full flex items-center justify-center pointer-events-none">
-                    <div className="relative h-[92%] max-w-full aspect-square flex items-center justify-center">
+                    <div className="relative h-[88%] w-[88%] flex items-center justify-center">
                       <span
-                        className="absolute bottom-0.5 w-[78%] h-[22%] rounded-full border border-dashed border-rose-700/80 bg-rose-500/20"
+                        className="absolute bottom-[4%] w-[72%] h-[20%] rounded-full border border-dashed border-rose-700/80 bg-rose-500/20"
                         aria-hidden="true"
                       />
-                      <SpriteAnimator
+                      <PaperCutout
                         src={trapMeta.spriteUrl}
                         alt={trapMeta.name}
-                        aspectRatio={trapMeta.type === 'petasan' ? '300 / 396' : '1 / 1'}
-                        animate={true}
-                        animationType="trap"
-                        sticker="sm"
-                        className="h-full"
+                        className="w-full h-full"
                         fallbackLabel={trapMeta.shortName}
                       />
                     </div>
                   </div>
                 )}
 
-                {/* Bottom Info Strip: Price, Owner Stars, or Action Tag */}
+                {/* Bottom Price / Rent Label */}
                 <div className="w-full shrink-0 flex items-center justify-center">
                   {isPurchasable && !owner && tile.price && (
                     <span
-                      className={`px-1 py-[0.5px] rounded bg-[#2B2118]/88 text-amber-200 font-bold tabular-nums leading-none max-w-full truncate ${
-                        isSideTile
-                          ? 'text-[4.5px] sm:text-[7px] md:text-[8px]'
-                          : 'text-[5px] sm:text-[8px] md:text-[9px]'
-                      }`}
+                      className="px-[0.35cqw] py-[0.1cqh] rounded-[0.25cqw] bg-[#2B2118]/90 text-amber-200 font-bold tabular-nums leading-none max-w-full truncate"
+                      style={{ fontSize: isSideTile ? '0.68cqw' : '0.74cqw' }}
                     >
                       {formatCompactRupiah(tile.price)}
                     </span>
@@ -361,38 +483,44 @@ export const GameBoard: React.FC<GameBoardProps> = ({
 
                   {isPurchasable && owner && (
                     <div
-                      className="px-1 py-[1px] rounded border border-[#2B2118] flex items-center gap-0.5 shadow-xs max-w-full overflow-hidden"
+                      className="px-[0.35cqw] py-[0.12cqh] rounded-[0.25cqw] border border-[#2B2118] flex items-center gap-[0.15cqw] max-w-full overflow-hidden"
                       style={{ backgroundColor: owner.color }}
                     >
                       {Array.from({ length: prop.level }).map((_, i) => (
                         <Star
                           key={i}
-                          className="w-1.5 h-1.5 sm:w-2 sm:h-2 text-yellow-300 fill-yellow-300 shrink-0"
+                          className="w-[0.72cqw] h-[0.72cqw] text-yellow-300 fill-yellow-300 shrink-0"
                         />
                       ))}
-                      <span className="text-[6px] sm:text-[7.5px] font-extrabold text-white tabular-nums hidden sm:inline truncate">
+                      <span
+                        className="font-extrabold text-white tabular-nums truncate"
+                        style={{ fontSize: '0.65cqw' }}
+                      >
                         {formatCompactRupiah(currentRent)}
                       </span>
                     </div>
                   )}
 
                   {tile.kind === 'start' && (
-                    <span className="px-1 py-[0.5px] rounded bg-emerald-600 text-white border border-[#2B2118] font-extrabold text-[5px] sm:text-[7.5px] leading-none tabular-nums">
+                    <span
+                      className="px-[0.35cqw] py-[0.1cqh] rounded-[0.25cqw] bg-emerald-600 text-white border border-[#2B2118] font-extrabold leading-none tabular-nums"
+                      style={{ fontSize: '0.68cqw' }}
+                    >
                       +200rb
                     </span>
                   )}
                   {tile.kind === 'tax' && (
-                    <span className="px-1 py-[0.5px] rounded bg-rose-700 text-white font-bold text-[5px] sm:text-[8px] leading-none tabular-nums">
+                    <span
+                      className="px-[0.35cqw] py-[0.1cqh] rounded-[0.25cqw] bg-rose-700 text-white font-bold leading-none tabular-nums"
+                      style={{ fontSize: '0.68cqw' }}
+                    >
                       -50rb
                     </span>
                   )}
                   {tile.kind === 'shop' && (
                     <span
-                      className={`px-1 py-[0.5px] rounded bg-amber-400 text-[#2B2118] border border-[#2B2118] font-extrabold leading-none ${
-                        isSideTile
-                          ? 'text-[4.5px] sm:text-[7px] md:text-[8px]'
-                          : 'text-[5px] sm:text-[8px]'
-                      }`}
+                      className="px-[0.35cqw] py-[0.1cqh] rounded-[0.25cqw] bg-amber-400 text-[#2B2118] border border-[#2B2118] font-extrabold leading-none"
+                      style={{ fontSize: '0.68cqw' }}
                     >
                       Toko
                     </span>
@@ -403,17 +531,21 @@ export const GameBoard: React.FC<GameBoardProps> = ({
           );
         })}
 
-        {/* Trap Placement Banner (Top-Center when placing trap) */}
+        {/* Trap Placement Banner (only shown while actively choosing a tile for a trap) */}
         {placingTrapType && (
-          <div className="absolute top-[18.8%] left-1/2 -translate-x-1/2 z-35 flex items-center gap-1.5 sm:gap-2 bg-[#2B2118]/95 text-white px-2.5 sm:px-3.5 py-0.5 sm:py-1 rounded-xl shadow-lg border-2 border-amber-400 max-w-[74%]">
-            <Crosshair className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400 animate-pulse shrink-0" />
-            <span className="text-[9px] sm:text-xs font-bold truncate">
+          <div className="absolute top-[19.4%] left-1/2 -translate-x-1/2 z-35 flex items-center gap-[0.6cqw] bg-[#2B2118]/95 text-white px-[1.2cqw] py-[0.6cqh] rounded-[0.9cqw] shadow-lg border border-amber-400 max-w-[70%]">
+            <Crosshair className="w-[1.3cqw] h-[1.3cqw] text-amber-400 shrink-0" />
+            <span
+              className="font-bold truncate"
+              style={{ fontSize: '1.05cqw' }}
+            >
               Pilih petak kosong untuk {TRAP_CATALOG[placingTrapType].name}
             </span>
             <button
               type="button"
               onClick={onCancelTrapMode}
-              className="ml-1 px-1.5 sm:px-2 py-0.5 rounded-md bg-rose-500 hover:bg-rose-600 text-[9px] sm:text-[11px] font-bold cursor-pointer shrink-0"
+              className="ml-[0.3cqw] px-[0.7cqw] py-[0.25cqh] rounded-[0.45cqw] bg-rose-500 hover:bg-rose-600 font-bold cursor-pointer shrink-0"
+              style={{ fontSize: '0.95cqw' }}
             >
               Batal
             </button>
@@ -422,27 +554,33 @@ export const GameBoard: React.FC<GameBoardProps> = ({
 
         {/* LEFT Courtyard: 2 Visual Dice + Kas Tengah */}
         <div
-          className="absolute z-22 flex flex-col items-center gap-1 sm:gap-2 pointer-events-none"
+          className="absolute z-22 flex flex-col items-center pointer-events-none"
           style={{
-            left: '11.8%',
+            left: '12%',
             top: '46%',
-            width: '20.5%',
-            transform: 'translateY(-50%)',
+            width: '19.5%',
+            transform: 'translate3d(0, -50%, 0)',
           }}
         >
-          <div className="pointer-events-auto bg-white/88 backdrop-blur-[2px] border-[1.5px] sm:border-2 border-[#2B2118] shadow-[0_2px_0_#2B2118] rounded-xl sm:rounded-2xl p-1 sm:p-2 flex flex-col items-center gap-1 sm:gap-1.5">
-            <div className="flex items-center gap-1 sm:gap-2">
+          <div className="pointer-events-auto bg-white/92 border-[0.16cqw] border-[#2B2118] shadow-[0_0.35cqh_0_#2B2118] rounded-[1.2cqw] px-[1.1cqw] py-[1cqh] flex flex-col items-center gap-[0.8cqh]">
+            <div className="flex items-center gap-[0.8cqw]">
               <DiceFace value={dice[0]} rolling={isRolling} />
               <DiceFace value={dice[1]} rolling={isRolling} />
             </div>
 
-            <div className="w-full border-t border-[#2B2118]/15 pt-1 flex items-center justify-center gap-1">
-              <Coins className="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 text-amber-500 shrink-0" />
-              <div className="leading-none text-center">
-                <div className="text-[5.5px] sm:text-[8px] font-bold text-[#6B5847] uppercase">
+            <div className="w-full border-t border-[#2B2118]/15 pt-[0.6cqh] flex items-center justify-center gap-[0.4cqw]">
+              <Coins className="w-[1.2cqw] h-[1.2cqw] text-amber-500 shrink-0" />
+              <div className="leading-tight text-center">
+                <div
+                  className="font-bold text-[#6B5847] uppercase"
+                  style={{ fontSize: '0.78cqw' }}
+                >
                   Kas Tengah
                 </div>
-                <div className="text-[7px] sm:text-[11px] font-extrabold text-emerald-700 tabular-nums">
+                <div
+                  className="font-extrabold text-emerald-700 tabular-nums"
+                  style={{ fontSize: '1.05cqw' }}
+                >
                   {formatRupiah(centerPot)}
                 </div>
               </div>
@@ -450,197 +588,376 @@ export const GameBoard: React.FC<GameBoardProps> = ({
           </div>
         </div>
 
-        {/* RIGHT Courtyard: Turn Notification & Activity Box */}
+        {/* RIGHT Courtyard: Active Turn Indicator, Saldo & Brief Status */}
         {currentPlayer && (
           <div
             className="absolute z-22 flex flex-col items-end pointer-events-none"
             style={{
-              right: '11.8%',
+              right: '12%',
               top: '46%',
               width: '21.5%',
-              transform: 'translateY(-50%)',
+              transform: 'translate3d(0, -50%, 0)',
             }}
           >
-            <div className="pointer-events-auto w-full bg-white/90 backdrop-blur-[2px] border-[1.5px] sm:border-2 border-[#2B2118] shadow-[0_2px_0_#2B2118] rounded-xl sm:rounded-2xl px-1.5 sm:px-3 py-1 sm:py-2 flex flex-col gap-0.5 sm:gap-1">
-              <div className="flex items-center justify-between gap-1 border-b border-[#2B2118]/15 pb-0.5">
-                <div className="flex items-center gap-1 min-w-0">
+            <div className="pointer-events-auto w-full bg-white/92 border-[0.16cqw] border-[#2B2118] shadow-[0_0.35cqh_0_#2B2118] rounded-[1.2cqw] px-[1.1cqw] py-[1cqh] flex flex-col gap-[0.5cqh]">
+              <div className="flex items-center justify-between gap-[0.4cqw] border-b border-[#2B2118]/15 pb-[0.45cqh]">
+                <div className="flex items-center gap-[0.45cqw] min-w-0">
                   <span
-                    className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full border border-[#2B2118] shrink-0"
+                    className="w-[0.9cqw] h-[0.9cqw] rounded-full border border-[#2B2118] shrink-0"
                     style={{ backgroundColor: currentPlayer.color }}
                   />
-                  <span className="text-[7px] sm:text-[10px] font-extrabold uppercase tracking-wide text-[#6B5847] truncate">
-                    {currentPlayer.name}
-                    {isOnlineMode && currentPlayer.id === localPlayerId ? ' (Kamu)' : ''}
+                  <span
+                    className="font-extrabold uppercase tracking-wide text-[#2B2118] truncate"
+                    style={{ fontSize: '0.95cqw' }}
+                  >
+                    Giliran {currentPlayer.name}
+                    {isOnlineMode && currentPlayer.id === localPlayerId
+                      ? ' (Kamu)'
+                      : ''}
                   </span>
                 </div>
                 {doublesCount > 0 && (
-                  <span className="text-[6.5px] sm:text-[9.5px] font-extrabold text-orange-600 shrink-0">
+                  <span
+                    className="font-extrabold text-orange-600 shrink-0"
+                    style={{ fontSize: '0.82cqw' }}
+                  >
                     Kembar {doublesCount}x!
                   </span>
                 )}
               </div>
 
-              <div className="text-[7.5px] sm:text-[11px] md:text-xs font-extrabold text-[#2B2118] leading-snug line-clamp-3">
-                {turnStatusText ||
-                  `Giliran ${currentPlayer.name}${
-                    isOnlineMode && currentPlayer.id === localPlayerId ? ' (Kamu)' : ''
-                  } Jalan...`}
+              <div
+                className="font-extrabold text-emerald-700 tabular-nums inline-flex items-center gap-[0.35cqw]"
+                style={{ fontSize: '1.05cqw' }}
+              >
+                <Banknote className="w-[1.15cqw] h-[1.15cqw] shrink-0" />
+                <span>{formatRupiah(currentPlayer.money)}</span>
+              </div>
+
+              <div
+                className="font-bold text-[#4A3B2C] leading-snug line-clamp-2"
+                style={{ fontSize: '0.95cqw' }}
+              >
+                {turnStatusText || `Giliran ${currentPlayer.name} Jalan...`}
               </div>
             </div>
           </div>
         )}
 
-        {/* BOTTOM-CENTER Courtyard (right above bottom row): Primary "Kocok Dadu" Button */}
-        {currentPlayer && !currentPlayer.bankrupt && (
-          <div
-            className="absolute z-22 left-1/2 -translate-x-1/2 flex items-center justify-center pointer-events-none"
-            style={{ bottom: '18.8%', maxWidth: '72%' }}
-          >
-            <div className="pointer-events-auto flex items-center justify-center">
-              {!isLocalTurn ? (
-                <div className="px-2.5 sm:px-4 py-1 sm:py-1.5 rounded-xl bg-amber-100/95 backdrop-blur-[2px] border-[1.5px] sm:border-2 border-[#2B2118] shadow-[0_2px_0_#2B2118] inline-flex items-center gap-1 sm:gap-1.5 text-[9px] sm:text-xs font-extrabold text-[#2B2118]">
-                  <Lock className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-orange-600 shrink-0" />
-                  <span className="truncate max-w-[180px] sm:max-w-none">
-                    Giliran {currentPlayer.name} sedang jalan...
-                  </span>
-                </div>
-              ) : currentPlayer.inJail && canRoll ? (
-                <div className="flex items-center gap-1.5 sm:gap-2">
-                  <button
-                    type="button"
-                    disabled={currentPlayer.money < 50000 || isAnimatingTurn}
-                    onClick={onPayJailFine}
-                    className="cartoon-btn py-1 sm:py-1.5 px-2.5 sm:px-3.5 rounded-xl bg-amber-400 hover:bg-amber-500 disabled:bg-slate-200 disabled:text-slate-400 text-[#2B2118] text-[9px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+        {/* BOTTOM-CENTER Courtyard: Primary "Kocok Dadu" + Inline "☰ Menu" Row */}
+        <div
+          className="absolute z-22 left-1/2 -translate-x-1/2 flex items-center justify-center pointer-events-none"
+          style={{ bottom: '19.4%', maxWidth: '75%' }}
+        >
+          <div className="pointer-events-auto flex items-center justify-center gap-[0.8cqw]">
+            {currentPlayer && !currentPlayer.bankrupt && (
+              <>
+                {!isLocalTurn ? (
+                  <div
+                    className="px-[1.4cqw] py-[0.95cqh] rounded-[1.1cqw] bg-amber-100/95 border-[0.16cqw] border-[#2B2118] shadow-[0_0.35cqh_0_#2B2118] inline-flex items-center gap-[0.45cqw] font-extrabold text-[#2B2118]"
+                    style={{ fontSize: '1.05cqw' }}
                   >
-                    <KeyRound className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                    <span>Denda 50rb</span>
-                  </button>
+                    <Lock className="w-[1.2cqw] h-[1.2cqw] text-orange-600 shrink-0" />
+                    <span className="truncate max-w-[26cqw]">
+                      Giliran {currentPlayer.name} jalan...
+                    </span>
+                  </div>
+                ) : currentPlayer.inJail && canRoll ? (
+                  <div className="flex items-center gap-[0.65cqw]">
+                    <button
+                      type="button"
+                      disabled={currentPlayer.money < 50000 || isAnimatingTurn}
+                      onClick={onPayJailFine}
+                      className="cartoon-btn py-[0.95cqh] px-[1.2cqw] rounded-[1.1cqw] bg-amber-400 hover:bg-amber-500 disabled:bg-slate-200 disabled:text-slate-400 text-[#2B2118] font-extrabold inline-flex items-center gap-[0.4cqw] cursor-pointer whitespace-nowrap"
+                      style={{ fontSize: '1.05cqw' }}
+                    >
+                      <KeyRound className="w-[1.2cqw] h-[1.2cqw]" />
+                      <span>Denda 50rb</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isAnimatingTurn}
+                      onClick={onRollDice}
+                      className="cartoon-btn py-[0.95cqh] px-[1.5cqw] rounded-[1.1cqw] bg-orange-500 hover:bg-orange-600 disabled:bg-slate-300 text-white font-display font-bold inline-flex items-center gap-[0.45cqw] cursor-pointer whitespace-nowrap"
+                      style={{ fontSize: '1.12cqw' }}
+                    >
+                      <Dices className="w-[1.3cqw] h-[1.3cqw]" />
+                      <span>Coba Kembar</span>
+                    </button>
+                  </div>
+                ) : canRoll ? (
                   <button
                     type="button"
-                    disabled={isAnimatingTurn}
+                    disabled={isAnimatingTurn || Boolean(placingTrapType)}
                     onClick={onRollDice}
-                    className="cartoon-btn py-1 sm:py-1.5 px-3 sm:px-4 rounded-xl bg-orange-500 hover:bg-orange-600 disabled:bg-slate-300 text-white font-display text-[10px] sm:text-sm font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    className="cartoon-btn py-[1cqh] px-[2.1cqw] rounded-[1.1cqw] bg-orange-500 hover:bg-orange-600 disabled:bg-slate-300 disabled:text-slate-500 text-white font-display font-bold inline-flex items-center gap-[0.55cqw] cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+                    style={{ fontSize: '1.28cqw' }}
                   >
-                    <Dices className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                    <span>Coba Kembar</span>
+                    <Dices className="w-[1.5cqw] h-[1.5cqw] shrink-0" />
+                    <span>
+                      {isAnimatingTurn ? 'Sedang Melangkah...' : 'Kocok Dadu'}
+                    </span>
                   </button>
-                </div>
-              ) : canRoll ? (
-                <button
-                  type="button"
-                  disabled={isAnimatingTurn || Boolean(placingTrapType)}
-                  onClick={onRollDice}
-                  className="cartoon-btn py-1 sm:py-2 px-4 sm:px-7 rounded-xl sm:rounded-2xl bg-orange-500 hover:bg-orange-600 disabled:bg-slate-300 disabled:text-slate-500 text-white font-display text-[11px] sm:text-sm md:text-base font-bold inline-flex items-center gap-1.5 sm:gap-2 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
-                >
-                  <Dices className="w-3.5 h-3.5 sm:w-5 sm:h-5 shrink-0" />
-                  <span>
-                    {isAnimatingTurn ? 'Sedang Melangkah...' : 'Kocok Dadu'}
-                  </span>
-                </button>
-              ) : (
-                <div className="px-2.5 sm:px-4 py-1 sm:py-1.5 rounded-xl bg-white/92 backdrop-blur-[2px] border-[1.5px] sm:border-2 border-[#2B2118] text-[9px] sm:text-xs font-bold text-[#6B5847]">
-                  Menyelesaikan langkah & oper dadu...
-                </div>
-              )}
-            </div>
-          </div>
-        )}
+                ) : (
+                  <div
+                    className="px-[1.3cqw] py-[0.95cqh] rounded-[1.1cqw] bg-white/92 border-[0.15cqw] border-[#2B2118] font-bold text-[#6B5847] whitespace-nowrap"
+                    style={{ fontSize: '1.02cqw' }}
+                  >
+                    Menyelesaikan langkah...
+                  </div>
+                )}
+              </>
+            )}
 
-        {/* Enlarged Die-Cut Sticker Player Pawns (1.5x larger + 490ms ease-in-out movement) */}
+            {/* Inline "☰ Menu" Button aligned to the right of Kocok Dadu */}
+            <button
+              type="button"
+              onClick={onOpenMenu}
+              aria-label="Buka Menu Permainan"
+              className="cartoon-btn relative py-[1cqh] px-[1.4cqw] rounded-[1.1cqw] bg-amber-300 hover:bg-amber-400 text-[#2B2118] font-display font-bold inline-flex items-center gap-[0.45cqw] cursor-pointer whitespace-nowrap shrink-0"
+              style={{ fontSize: '1.22cqw' }}
+            >
+              <Menu className="w-[1.35cqw] h-[1.35cqw] shrink-0" />
+              <span>Menu</span>
+              {unreadChatCount > 0 && (
+                <span
+                  className="absolute -top-[0.35cqh] -right-[0.35cqw] w-[0.9cqw] h-[0.9cqw] min-w-[8px] min-h-[8px] rounded-full bg-rose-600 border-[0.14cqw] border-white shrink-0"
+                  aria-label={`${unreadChatCount} pesan baru`}
+                />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* GPU-Accelerated Static Paper Cut-Out Pawns (Tap opponent anytime to throw!) */}
         {activePlayers.map((player) => {
           const tile = BOARD_TILES[player.position] || BOARD_TILES[0];
           const charMeta =
             CHARACTER_LIST.find((c) => c.id === player.character) || CHARACTER_LIST[0];
-          const { dx, dy } = getPawnOffset(player);
+          const offset = getPawnOffsetFactor(player);
           const isCurrent = player.id === currentPlayerId;
           const playerDeltas = floatingDeltas.filter((d) => d.playerId === player.id);
           const reaction = hitReactions[player.id];
+          const isOpponent =
+            throwerId !== null && player.id !== throwerId && !placingTrapType;
+          const isThrowPopupOpen = throwPopupPlayerId === player.id;
 
           const rect = getTileRect(tile);
-          const leftPercent = rect.leftPct + rect.widthPct / 2;
-          const topPercent = rect.topPct + rect.heightPct / 2;
+          const centerXPx =
+            ((rect.leftPct + rect.widthPct / 2) / 100 + offset.dx) * boardSize.width;
+          const centerYPx =
+            ((rect.topPct + rect.heightPct / 2) / 100 + offset.dy) * boardSize.height;
 
           return (
             <div
               key={player.id}
               data-pawn-player-id={player.id}
-              className="absolute pointer-events-none flex items-center justify-center"
+              className={`absolute top-0 left-0 flex items-center justify-center will-change-transform ${
+                isOpponent ? 'pointer-events-auto' : 'pointer-events-none'
+              }`}
               style={{
-                left: `${leftPercent}%`,
-                top: `${topPercent}%`,
-                width: '8.5%',
+                width: '7.6%',
                 aspectRatio: '1 / 1',
-                zIndex: isCurrent ? 30 : 25,
-                transform: `translate(calc(-50% + ${dx}%), calc(-56% + ${dy}%))`,
-                transition:
-                  'left 490ms ease-in-out, top 490ms ease-in-out, transform 240ms ease-in-out',
+                zIndex: isThrowPopupOpen ? 42 : isCurrent ? 34 : 30,
+                transform: `translate3d(${centerXPx}px, ${centerYPx}px, 0) translate(-50%, -56%)`,
+                transition: 'transform 450ms cubic-bezier(0.22, 1, 0.36, 1)',
               }}
             >
-              {/* Thrown prop comic reaction bubble */}
-              {reaction && (
-                <div className="absolute -top-7 sm:-top-9 left-1/2 -translate-x-1/2 whitespace-nowrap px-1.5 sm:px-2 py-0.5 rounded-xl bg-white border-2 border-[#2B2118] text-[8px] sm:text-xs font-extrabold text-[#2B2118] shadow-md z-45 animate-bounce">
-                  {reaction}
-                </div>
-              )}
 
               {/* Floating money delta over pawn */}
               {playerDeltas.map((delta) => (
                 <div
                   key={delta.id}
-                  className={`absolute -top-5 left-1/2 -translate-x-1/2 whitespace-nowrap px-1.5 py-0.5 rounded-md border border-[#2B2118] text-[8px] sm:text-xs font-extrabold shadow-sm animate-float-delta z-45 tabular-nums ${
+                  className={`pointer-events-none absolute -top-[2.8cqh] left-1/2 whitespace-nowrap px-[0.55cqw] py-[0.2cqh] rounded-[0.45cqw] border border-[#2B2118] font-extrabold shadow-sm animate-float-delta z-45 tabular-nums ${
                     delta.amount >= 0
                       ? 'bg-emerald-500 text-white'
                       : 'bg-rose-500 text-white'
                   }`}
+                  style={{ fontSize: '0.9cqw' }}
                 >
                   {delta.amount >= 0 ? '+' : ''}
                   {formatRupiah(delta.amount)}
                 </div>
               ))}
 
-              {/* Die-Cut Sticker Character with Subtle Ground Indicator Ring */}
-              <div
-                className={`relative w-full h-full flex items-center justify-center transition-transform duration-300 ${
-                  isCurrent ? 'scale-110' : ''
-                } ${reaction ? 'animate-pawn-hit' : ''}`}
-              >
-                {/* Colored Ground Base Ring under character feet */}
-                <span
-                  className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 w-[72%] h-[22%] rounded-full border-2 border-[#2B2118]"
-                  style={{
-                    backgroundColor: player.color,
-                    boxShadow: isCurrent
-                      ? '0 0 0 2.5px #FACC15, 0 3px 6px rgba(0,0,0,0.45)'
-                      : '0 2px 4px rgba(0,0,0,0.35)',
+              {/* Static Paper Cut-Out Character (Opponent pawns are tappable anytime) */}
+              {isOpponent ? (
+                <button
+                  type="button"
+                  data-opponent-pawn={player.id}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setThrowPopupPlayerId((prev) =>
+                      prev === player.id ? null : player.id
+                    );
                   }}
-                />
+                  title={`Ketuk untuk lempar ke ${player.name}`}
+                  aria-label={`Ketuk untuk lempar properti ke ${player.name}`}
+                  className={`relative w-full h-full flex items-center justify-center transition-transform duration-200 cursor-pointer focus:outline-none hover:scale-110 active:scale-95 ${
+                    isCurrent ? 'scale-110' : ''
+                  } ${isThrowPopupOpen ? 'scale-110' : ''} ${
+                    player.isWalking ? 'animate-pawn-hop' : ''
+                  } ${reaction ? 'animate-pawn-hit' : ''}`}
+                >
+                  <span
+                    className="absolute bottom-[1%] left-1/2 -translate-x-1/2 w-[68%] h-[21%] rounded-full border-[0.14cqw] border-[#2B2118]"
+                    style={{
+                      backgroundColor: player.color,
+                      boxShadow: isThrowPopupOpen
+                        ? '0 0 0 0.22cqw #FB923C, 0 0.35cqh 0.5cqh rgba(0,0,0,0.45)'
+                        : isCurrent
+                        ? '0 0 0 0.2cqw #FACC15, 0 0.3cqh 0.45cqh rgba(0,0,0,0.4)'
+                        : '0 0.2cqh 0.35cqh rgba(0,0,0,0.32)',
+                    }}
+                  />
 
-                <SpriteAnimator
-                  src={charMeta.spriteUrl}
-                  alt={player.name}
-                  aspectRatio={charMeta.aspectRatio}
-                  animate={player.isWalking}
-                  animationType="walk"
-                  sticker="lg"
-                  className="h-full"
-                  fallbackLabel={player.name}
-                />
+                  <PaperCutout
+                    src={charMeta.spriteUrl}
+                    alt={player.name}
+                    className="w-full h-full"
+                    fallbackLabel={player.name}
+                  />
 
-                {/* Small status badge on pawn */}
-                {player.inJail && (
-                  <span className="absolute -bottom-1 -right-1 bg-slate-800 text-white text-[7px] sm:text-[8px] font-bold px-1 rounded border border-white z-10">
-                    Cuci
-                  </span>
-                )}
-                {player.skipTurns > 0 && !player.inJail && (
-                  <span className="absolute -bottom-1 -right-1 bg-amber-500 text-[#2B2118] text-[7px] sm:text-[8px] font-bold px-1 rounded border border-[#2B2118] z-10">
-                    Lem
-                  </span>
-                )}
-              </div>
+                  {player.inJail && (
+                    <span
+                      className="absolute -bottom-[0.5cqh] -right-[0.3cqw] bg-slate-800 text-white font-bold px-[0.35cqw] rounded-[0.3cqw] border border-white z-10"
+                      style={{ fontSize: '0.68cqw' }}
+                    >
+                      Cuci
+                    </span>
+                  )}
+                  {player.skipTurns > 0 && !player.inJail && (
+                    <span
+                      className="absolute -bottom-[0.5cqh] -right-[0.3cqw] bg-amber-500 text-[#2B2118] font-bold px-[0.35cqw] rounded-[0.3cqw] border border-[#2B2118] z-10"
+                      style={{ fontSize: '0.68cqw' }}
+                    >
+                      Lem
+                    </span>
+                  )}
+                </button>
+              ) : (
+                <div
+                  className={`relative w-full h-full flex items-center justify-center transition-transform duration-200 ${
+                    isCurrent ? 'scale-110' : ''
+                  } ${player.isWalking ? 'animate-pawn-hop' : ''} ${
+                    reaction ? 'animate-pawn-hit' : ''
+                  }`}
+                >
+                  <span
+                    className="absolute bottom-[1%] left-1/2 -translate-x-1/2 w-[68%] h-[21%] rounded-full border-[0.14cqw] border-[#2B2118]"
+                    style={{
+                      backgroundColor: player.color,
+                      boxShadow: isCurrent
+                        ? '0 0 0 0.2cqw #FACC15, 0 0.3cqh 0.45cqh rgba(0,0,0,0.4)'
+                        : '0 0.2cqh 0.35cqh rgba(0,0,0,0.32)',
+                    }}
+                  />
+
+                  <PaperCutout
+                    src={charMeta.spriteUrl}
+                    alt={player.name}
+                    className="w-full h-full"
+                    fallbackLabel={player.name}
+                  />
+
+                  {player.inJail && (
+                    <span
+                      className="absolute -bottom-[0.5cqh] -right-[0.3cqw] bg-slate-800 text-white font-bold px-[0.35cqw] rounded-[0.3cqw] border border-white z-10"
+                      style={{ fontSize: '0.68cqw' }}
+                    >
+                      Cuci
+                    </span>
+                  )}
+                  {player.skipTurns > 0 && !player.inJail && (
+                    <span
+                      className="absolute -bottom-[0.5cqh] -right-[0.3cqw] bg-amber-500 text-[#2B2118] font-bold px-[0.35cqw] rounded-[0.3cqw] border border-[#2B2118] z-10"
+                      style={{ fontSize: '0.68cqw' }}
+                    >
+                      Lem
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           );
         })}
+
+        {/* Floating Mini Pop-up for Throwing 4 Sticker Objects next to Tapped Opponent Pawn */}
+        {throwPopupTarget &&
+          throwerId !== null &&
+          (() => {
+            const tile = BOARD_TILES[throwPopupTarget.position] || BOARD_TILES[0];
+            const offset = getPawnOffsetFactor(throwPopupTarget);
+            const rect = getTileRect(tile);
+            const xPct = rect.leftPct + rect.widthPct / 2 + offset.dx * 100;
+            const yPct = rect.topPct + rect.heightPct / 2 + offset.dy * 100;
+            const showBelow = yPct < 30;
+            const clampedXPct = Math.min(Math.max(xPct, 14), 86);
+
+            return (
+              <div
+                data-throw-popup="true"
+                onClick={(e) => e.stopPropagation()}
+                className="absolute z-[46] pointer-events-auto"
+                style={{
+                  left: `${clampedXPct}%`,
+                  top: `${showBelow ? yPct + 6.5 : yPct - 7}%`,
+                  transform: showBelow
+                    ? 'translate(-50%, 0)'
+                    : 'translate(-50%, -100%)',
+                }}
+              >
+                <div className="bg-[#FFFDF7]/98 border-[0.18cqw] border-[#2B2118] shadow-[0_0.45cqh_0_#2B2118] rounded-[1.15cqw] px-[0.8cqw] py-[0.65cqh] flex flex-col items-center gap-[0.45cqh]">
+                  <div className="flex items-center gap-[0.35cqw] max-w-full">
+                    <span
+                      className="w-[0.7cqw] h-[0.7cqw] min-w-[6px] min-h-[6px] rounded-full border border-[#2B2118] shrink-0"
+                      style={{ backgroundColor: throwPopupTarget.color }}
+                    />
+                    <span
+                      className="font-display font-bold text-[#2B2118] whitespace-nowrap"
+                      style={{ fontSize: 'clamp(9px, 0.92cqw, 12px)' }}
+                    >
+                      Lempar ke {throwPopupTarget.name}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-[0.45cqw]">
+                    {THROW_PROPS.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onThrowProp(
+                            throwerId,
+                            throwPopupTarget.id,
+                            item.id,
+                            e.currentTarget
+                          );
+                          setThrowPopupPlayerId(null);
+                        }}
+                        title={`Lempar ${item.name}`}
+                        className={`cartoon-btn ${item.bgClass} rounded-[0.8cqw] px-[0.5cqw] py-[0.4cqh] flex flex-col items-center justify-center gap-[0.18cqh] cursor-pointer min-w-[3.4cqw]`}
+                      >
+                        <div className="paper-cutout-shadow">
+                          <PropCartoonIcon
+                            prop={item.id}
+                            className="w-[2.25cqw] h-[2.25cqw] min-w-[20px] min-h-[20px]"
+                          />
+                        </div>
+                        <span
+                          className="font-extrabold text-[#2B2118] leading-none"
+                          style={{ fontSize: 'clamp(8px, 0.78cqw, 10px)' }}
+                        >
+                          {item.name}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
       </div>
     </div>
   );

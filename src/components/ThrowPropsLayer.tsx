@@ -4,6 +4,7 @@ import { FlyingThrow, ThrowablePropType } from '../types/game';
 export interface ThrowPropMeta {
   id: ThrowablePropType;
   name: string;
+  emoji: string;
   reaction: string;
   bgClass: string;
 }
@@ -11,27 +12,31 @@ export interface ThrowPropMeta {
 export const THROW_PROPS: ThrowPropMeta[] = [
   {
     id: 'sendal',
-    name: 'Sendal Jepit',
+    name: 'Sendal',
+    emoji: '🩴',
     reaction: 'PLAK! Kena Sendal! 🩴',
     bgClass: 'bg-sky-100 hover:bg-sky-200',
   },
   {
-    id: 'bantal',
-    name: 'Bantal Sofa',
-    reaction: 'BUFF! Perang Bantal! 🛋️',
-    bgClass: 'bg-rose-100 hover:bg-rose-200',
+    id: 'pot',
+    name: 'Pot',
+    emoji: '🪴',
+    reaction: 'PRAK! Kena Pot! 🪴',
+    bgClass: 'bg-emerald-100 hover:bg-emerald-200',
   },
   {
-    id: 'kertas',
-    name: 'Gumpalan Kertas',
-    reaction: 'TUK! Kertas Nyasar! 🗞️',
+    id: 'bunga',
+    name: 'Bunga',
+    emoji: '🌸',
+    reaction: 'BOING! Kena Bunga! 🌸',
+    bgClass: 'bg-pink-100 hover:bg-pink-200',
+  },
+  {
+    id: 'palu',
+    name: 'Palu',
+    emoji: '🔨',
+    reaction: 'BONK! Kena Palu! 🔨',
     bgClass: 'bg-amber-100 hover:bg-amber-200',
-  },
-  {
-    id: 'kacang',
-    name: 'Kacang Kulit',
-    reaction: 'KLIK! Lempar Kacang! 🥜',
-    bgClass: 'bg-lime-100 hover:bg-lime-200',
   },
 ];
 
@@ -42,12 +47,23 @@ export const PropCartoonIcon: React.FC<{
   if (prop === 'sendal') {
     return (
       <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
-        <g transform="rotate(-22 32 32)">
+        <g transform="rotate(-20 32 32)">
+          {/* White sticker border */}
+          <rect
+            x="16.5"
+            y="6"
+            width="31"
+            height="52"
+            rx="15.5"
+            fill="#FFFFFF"
+            stroke="#FFFFFF"
+            strokeWidth="4"
+          />
           <rect
             x="19"
-            y="8"
+            y="8.5"
             width="26"
-            height="48"
+            height="47"
             rx="13"
             fill="#38BDF8"
             stroke="#2B2118"
@@ -55,9 +71,9 @@ export const PropCartoonIcon: React.FC<{
           />
           <rect
             x="23"
-            y="12"
+            y="12.5"
             width="18"
-            height="40"
+            height="39"
             rx="9"
             fill="#F8FAFC"
             opacity="0.35"
@@ -76,77 +92,163 @@ export const PropCartoonIcon: React.FC<{
             strokeWidth="2"
             strokeLinecap="round"
           />
-          <circle cx="32" cy="20" r="3.5" fill="#0284C7" stroke="#2B2118" strokeWidth="2" />
+          <circle
+            cx="32"
+            cy="20.5"
+            r="3.5"
+            fill="#0284C7"
+            stroke="#2B2118"
+            strokeWidth="2"
+          />
         </g>
       </svg>
     );
   }
 
-  if (prop === 'bantal') {
+  if (prop === 'pot') {
     return (
       <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        {/* White sticker silhouette */}
         <path
-          d="M14 14 Q32 19 50 14 Q47 32 50 50 Q32 45 14 50 Q17 32 14 14 Z"
-          fill="#FB7185"
-          stroke="#2B2118"
-          strokeWidth="3"
+          d="M20 33 L44 33 L40 55 L24 55 Z M16 28 L48 28 L48 35 L16 35 Z"
+          fill="#FFFFFF"
+          stroke="#FFFFFF"
+          strokeWidth="6"
           strokeLinejoin="round"
         />
+        <circle cx="32" cy="19" r="10" fill="#FFFFFF" stroke="#FFFFFF" strokeWidth="5" />
+        {/* Leafy plant */}
         <path
-          d="M21 22 Q32 25 43 22 Q41 32 43 42 Q32 39 21 42 Q23 32 21 22 Z"
-          fill="#FDA4AF"
-          opacity="0.65"
-        />
-        <circle cx="32" cy="32" r="4" fill="#FDE047" stroke="#2B2118" strokeWidth="2.5" />
-      </svg>
-    );
-  }
-
-  if (prop === 'kertas') {
-    return (
-      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
-        <polygon
-          points="20,13 35,9 49,17 55,31 48,47 35,54 19,50 10,36 13,22"
-          fill="#F8FAFC"
+          d="M32 29 C32 20, 23 14, 17 17 C19 25, 25 28, 32 29 Z"
+          fill="#22C55E"
           stroke="#2B2118"
-          strokeWidth="3"
-          strokeLinejoin="round"
-        />
-        <path
-          d="M20 22 L31 28 L25 39 M34 18 L43 29 L36 42 M18 35 L29 33"
-          fill="none"
-          stroke="#94A3B8"
           strokeWidth="2.8"
-          strokeLinecap="round"
           strokeLinejoin="round"
+        />
+        <path
+          d="M32 29 C32 20, 41 14, 47 17 C45 25, 39 28, 32 29 Z"
+          fill="#16A34A"
+          stroke="#2B2118"
+          strokeWidth="2.8"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M32 29 C28 19, 29 10, 32 8 C35 10, 36 19, 32 29 Z"
+          fill="#4ADE80"
+          stroke="#2B2118"
+          strokeWidth="2.8"
+          strokeLinejoin="round"
+        />
+        {/* Terracotta pot */}
+        <polygon
+          points="20,34 44,34 40,54 24,54"
+          fill="#EA580C"
+          stroke="#2B2118"
+          strokeWidth="2.8"
+          strokeLinejoin="round"
+        />
+        <rect
+          x="17"
+          y="28"
+          width="30"
+          height="7"
+          rx="2.5"
+          fill="#FB923C"
+          stroke="#2B2118"
+          strokeWidth="2.8"
         />
       </svg>
     );
   }
 
-  // Kacang Kulit
+  if (prop === 'bunga') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        {/* White sticker silhouette */}
+        <g fill="#FFFFFF" stroke="#FFFFFF" strokeWidth="6" strokeLinejoin="round">
+          <circle cx="32" cy="17" r="9.5" />
+          <circle cx="46" cy="27" r="9.5" />
+          <circle cx="41" cy="44" r="9.5" />
+          <circle cx="23" cy="44" r="9.5" />
+          <circle cx="18" cy="27" r="9.5" />
+        </g>
+        {/* 5 Pink Petals */}
+        <g fill="#F472B6" stroke="#2B2118" strokeWidth="2.8">
+          <circle cx="32" cy="17" r="9" />
+          <circle cx="46" cy="27" r="9" />
+          <circle cx="41" cy="44" r="9" />
+          <circle cx="23" cy="44" r="9" />
+          <circle cx="18" cy="27" r="9" />
+        </g>
+        {/* Inner highlights & sunny center */}
+        <circle
+          cx="32"
+          cy="32"
+          r="9"
+          fill="#FACC15"
+          stroke="#2B2118"
+          strokeWidth="2.8"
+        />
+        <circle cx="29.5" cy="29.5" r="2.2" fill="#FEF08A" />
+      </svg>
+    );
+  }
+
+  // Palu
   return (
     <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
-      <g transform="rotate(-30 32 32)">
-        <path
-          d="M21 18 C21 8, 43 8, 43 18 C43 25, 38 28, 38 32 C38 36, 44 39, 44 47 C44 57, 20 57, 20 47 C20 39, 26 36, 26 32 C26 28, 21 25, 21 18 Z"
-          fill="#EAB308"
+      <g transform="rotate(-32 32 32)">
+        {/* White sticker border */}
+        <rect
+          x="15"
+          y="10"
+          width="34"
+          height="16"
+          rx="4"
+          fill="#FFFFFF"
+          stroke="#FFFFFF"
+          strokeWidth="6"
+        />
+        <rect
+          x="27.5"
+          y="24"
+          width="9"
+          height="30"
+          rx="4.5"
+          fill="#FFFFFF"
+          stroke="#FFFFFF"
+          strokeWidth="6"
+        />
+        {/* Wooden handle */}
+        <rect
+          x="27.5"
+          y="24"
+          width="9"
+          height="30"
+          rx="4.5"
+          fill="#D97706"
           stroke="#2B2118"
-          strokeWidth="3"
+          strokeWidth="2.8"
         />
-        <path
-          d="M27 17 C27 25, 29 40, 27 48 M35 16 C35 25, 36 40, 35 48"
-          fill="none"
-          stroke="#A16207"
-          strokeWidth="2"
-          strokeLinecap="round"
+        {/* Hammer head */}
+        <rect
+          x="15"
+          y="10"
+          width="34"
+          height="16"
+          rx="4"
+          fill="#94A3B8"
+          stroke="#2B2118"
+          strokeWidth="2.8"
         />
-        <path
-          d="M23 23 L41 23 M23 43 L41 43"
-          fill="none"
-          stroke="#A16207"
-          strokeWidth="1.8"
-          strokeLinecap="round"
+        <rect
+          x="17"
+          y="12"
+          width="30"
+          height="4.5"
+          rx="2"
+          fill="#E2E8F0"
+          opacity="0.8"
         />
       </g>
     </svg>
@@ -159,30 +261,27 @@ export const ThrowPropsOverlay: React.FC<{
   if (flyingThrows.length === 0) return null;
 
   return (
-    <div className="fixed inset-0 pointer-events-none z-50 overflow-hidden">
-      {flyingThrows.map((item) => {
-        const dx = item.endX - item.startX;
-        const dy = item.endY - item.startY;
-        return (
-          <div
-            key={item.id}
-            className="absolute"
-            style={
-              {
-                left: `${item.startX}px`,
-                top: `${item.startY}px`,
-                '--throw-dx': `${dx}px`,
-                '--throw-dy': `${dy}px`,
-                animation: 'prop-straight-flight 900ms ease-out forwards',
-              } as React.CSSProperties
-            }
-          >
-            <div className="w-7 h-7 sm:w-9 sm:h-9 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center sticker-outline">
-              <PropCartoonIcon prop={item.prop} className="w-full h-full" />
-            </div>
+    <div className="absolute inset-0 pointer-events-none z-50 overflow-hidden">
+      {flyingThrows.map((item) => (
+        <div
+          key={item.id}
+          className="absolute top-0 left-0 will-change-transform"
+          style={
+            {
+              '--throw-x0': `${item.startX}px`,
+              '--throw-y0': `${item.startY}px`,
+              '--throw-x1': `${item.endX}px`,
+              '--throw-y1': `${item.endY}px`,
+              animation:
+                'prop-straight-flight 750ms cubic-bezier(0.22, 1, 0.36, 1) forwards',
+            } as React.CSSProperties
+          }
+        >
+          <div className="w-[3cqw] h-[3cqw] min-w-[24px] min-h-[24px] flex items-center justify-center paper-cutout-shadow">
+            <PropCartoonIcon prop={item.prop} className="w-full h-full" />
           </div>
-        );
-      })}
+        </div>
+      ))}
     </div>
   );
 };

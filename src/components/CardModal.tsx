@@ -7,7 +7,8 @@ import {
 } from '../data/gameData';
 import { ActiveModal, Player, PropertyState, TrapType } from '../types/game';
 import { formatRupiah } from '../utils/format';
-import { SpriteAnimator } from './SpriteAnimator';
+import { getResolvedAssetUrl } from '../utils/assetLoader';
+import { PaperCutout } from './PaperCutout';
 import { Check, X, ArrowUpCircle, ShoppingBag, Sparkles, Flame } from 'lucide-react';
 
 interface CardModalProps {
@@ -67,44 +68,56 @@ export const CardModal: React.FC<CardModalProps> = ({
     const isScolded = currentPlayer ? currentPlayer.scoldedRounds > 0 : false;
 
     return (
-      <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-2 sm:p-4">
-        <div className="relative w-[min(92vw,360px,calc(88dvh*1792/2400))] aspect-[1792/2400] rounded-2xl overflow-hidden shadow-2xl animate-in zoom-in-95 duration-150">
+      <div className="absolute inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-[2cqw]">
+        <div className="relative h-[88cqh] max-w-[90cqw] aspect-[1792/2400] rounded-[1.4cqw] overflow-hidden shadow-2xl">
           {!imgFailed ? (
             <img
-              src={ASSETS.CARDS.asset}
+              src={getResolvedAssetUrl(ASSETS.CARDS.asset)}
               alt="Kartu Sertifikat Aset"
               referrerPolicy="no-referrer"
               onError={() => setImgFailed(true)}
               className="absolute inset-0 w-full h-full object-fill pointer-events-none"
             />
           ) : (
-            <div className="absolute inset-0 bg-[#FAF6E8] border-4 border-[#2B2118] rounded-2xl" />
+            <div className="absolute inset-0 bg-[#FAF6E8] border-4 border-[#2B2118] rounded-[1.4cqw]" />
           )}
 
           {/* Header Bar aligned to kartu asset.jpg red bar */}
           <div
-            className="absolute left-[13%] right-[13%] top-[13%] h-[8%] flex items-center justify-center px-3 rounded-sm"
+            className="absolute left-[13%] right-[13%] top-[13%] h-[8%] flex items-center justify-center px-[1cqw] rounded-sm"
             style={{
               backgroundColor: tile.colorHex || '#EF4444',
             }}
           >
-            <h3 className="font-display text-white font-bold text-sm sm:text-base text-center leading-tight drop-shadow-[0_1.5px_0_rgba(0,0,0,0.65)] truncate">
+            <h3
+              className="font-display text-white font-bold text-center leading-tight drop-shadow-[0_1.5px_0_rgba(0,0,0,0.65)] truncate"
+              style={{ fontSize: 'clamp(10px, 1.35cqw, 18px)' }}
+            >
               {tile.name}
             </h3>
           </div>
 
           {/* Inner Body Area */}
-          <div className="absolute left-[14%] right-[14%] top-[24%] bottom-[11%] flex flex-col justify-between p-1.5 sm:p-2 text-[#2B2118] overflow-y-auto">
+          <div className="absolute left-[14%] right-[14%] top-[24%] bottom-[11%] flex flex-col justify-between p-[0.9cqw] text-[#2B2118] overflow-y-auto">
             <div>
-              <div className="text-center text-[11px] font-bold uppercase tracking-wider text-[#7A6652] mb-1">
+              <div
+                className="text-center font-bold uppercase tracking-wider text-[#7A6652] mb-[0.4cqh]"
+                style={{ fontSize: 'clamp(8px, 0.9cqw, 11px)' }}
+              >
                 {tile.colorGroup || tile.kind}
               </div>
-              <p className="text-xs text-center text-[#4A3B2C] leading-snug mb-3">
+              <p
+                className="text-center text-[#4A3B2C] leading-snug mb-[1.1cqh]"
+                style={{ fontSize: 'clamp(8px, 1cqw, 13px)' }}
+              >
                 {tile.description}
               </p>
 
               {(tile.kind === 'property' || tile.kind === 'utility') && (
-                <div className="bg-white/80 rounded-xl border border-[#D8CEB8] p-2.5 space-y-1.5 text-xs">
+                <div
+                  className="bg-white/85 rounded-[0.8cqw] border border-[#D8CEB8] p-[0.9cqw] space-y-[0.5cqh]"
+                  style={{ fontSize: 'clamp(8px, 1cqw, 13px)' }}
+                >
                   <div className="flex justify-between font-bold">
                     <span>Harga Beli</span>
                     <span className="tabular-nums text-orange-700">{formatRupiah(price)}</span>
@@ -121,7 +134,7 @@ export const CardModal: React.FC<CardModalProps> = ({
                     <span>Sewa Lv. 3 (★★★)</span>
                     <span className="font-bold tabular-nums">{formatRupiah(baseRent * 4)}</span>
                   </div>
-                  <div className="pt-1 border-t border-[#E6DEC8] flex justify-between text-[11px] text-[#5C4B3B]">
+                  <div className="pt-[0.4cqh] border-t border-[#E6DEC8] flex justify-between text-[#5C4B3B]">
                     <span>Biaya Upgrade</span>
                     <span className="font-bold tabular-nums">{formatRupiah(upgradeCost)}</span>
                   </div>
@@ -129,9 +142,12 @@ export const CardModal: React.FC<CardModalProps> = ({
               )}
 
               {owner && (
-                <div className="mt-2.5 flex items-center justify-center gap-2 text-xs font-bold">
+                <div
+                  className="mt-[0.9cqh] flex items-center justify-center gap-[0.45cqw] font-bold"
+                  style={{ fontSize: 'clamp(8px, 1cqw, 13px)' }}
+                >
                   <span
-                    className="w-3 h-3 rounded-full border border-[#2B2118]"
+                    className="w-[0.8cqw] h-[0.8cqw] min-w-[8px] min-h-[8px] rounded-full border border-[#2B2118]"
                     style={{ backgroundColor: owner.color }}
                   />
                   <span>
@@ -141,65 +157,78 @@ export const CardModal: React.FC<CardModalProps> = ({
               )}
 
               {isBuy && isScolded && (
-                <div className="mt-2 p-2 rounded-lg bg-rose-100 border border-rose-400 text-rose-800 text-[11px] font-bold text-center">
+                <div
+                  className="mt-[0.8cqh] p-[0.7cqw] rounded-[0.6cqw] bg-rose-100 border border-rose-400 text-rose-800 font-bold text-center"
+                  style={{ fontSize: 'clamp(8px, 0.95cqw, 12px)' }}
+                >
                   Lagi kena Omelan Tetangga! Tidak bisa beli aset putaran ini.
                 </div>
               )}
             </div>
 
             {/* Action Buttons */}
-            <div className="flex flex-col gap-2 pt-2">
+            <div className="flex flex-col gap-[0.7cqh] pt-[0.8cqh]">
               {isBuy && !isLocalTurn && (
-                <div className="py-2.5 px-3 rounded-xl bg-amber-100 border-2 border-[#2B2118] text-center text-xs font-extrabold text-[#2B2118]">
+                <div
+                  className="py-[0.9cqh] px-[1cqw] rounded-[0.8cqw] bg-amber-100 border border-[#2B2118] text-center font-extrabold text-[#2B2118]"
+                  style={{ fontSize: 'clamp(8px, 1cqw, 13px)' }}
+                >
                   Giliran {currentPlayer?.name} sedang jalan...
                 </div>
               )}
 
               {isBuy && isLocalTurn && (
-                <div className="flex gap-2">
+                <div className="flex gap-[0.6cqw]">
                   <button
                     type="button"
                     disabled={!canAffordBuy || isScolded}
                     onClick={() => onBuyProperty(tile.id)}
-                    className="cartoon-btn flex-1 py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:bg-slate-300 disabled:text-slate-500 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                    className="cartoon-btn flex-1 py-[0.85cqh] px-[0.8cqw] rounded-[0.8cqw] bg-emerald-500 hover:bg-emerald-600 disabled:bg-slate-300 disabled:text-slate-500 text-white font-extrabold inline-flex items-center justify-center gap-[0.35cqw] cursor-pointer disabled:cursor-not-allowed"
+                    style={{ fontSize: 'clamp(8px, 1cqw, 13px)' }}
                   >
-                    <Check className="w-4 h-4" />
-                    <span>Beli ({formatRupiah(price)})</span>
+                    <Check className="w-[1.1cqw] h-[1.1cqw] shrink-0" />
+                    <span className="truncate">Beli ({formatRupiah(price)})</span>
                   </button>
                   <button
                     type="button"
                     onClick={onSkipProperty}
-                    className="cartoon-btn py-2 px-3 rounded-xl bg-white hover:bg-amber-50 text-[#2B2118] text-xs font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer"
+                    className="cartoon-btn py-[0.85cqh] px-[0.9cqw] rounded-[0.8cqw] bg-white hover:bg-amber-50 text-[#2B2118] font-extrabold inline-flex items-center justify-center gap-[0.3cqw] cursor-pointer shrink-0"
+                    style={{ fontSize: 'clamp(8px, 1cqw, 13px)' }}
                   >
-                    <X className="w-4 h-4" />
+                    <X className="w-[1.1cqw] h-[1.1cqw]" />
                     <span>Lewati</span>
                   </button>
                 </div>
               )}
 
               {isUpgrade && !isLocalTurn && (
-                <div className="py-2.5 px-3 rounded-xl bg-amber-100 border-2 border-[#2B2118] text-center text-xs font-extrabold text-[#2B2118]">
+                <div
+                  className="py-[0.9cqh] px-[1cqw] rounded-[0.8cqw] bg-amber-100 border border-[#2B2118] text-center font-extrabold text-[#2B2118]"
+                  style={{ fontSize: 'clamp(8px, 1cqw, 13px)' }}
+                >
                   Giliran {currentPlayer?.name} sedang jalan...
                 </div>
               )}
 
               {isUpgrade && isLocalTurn && (
-                <div className="flex gap-2">
+                <div className="flex gap-[0.6cqw]">
                   <button
                     type="button"
                     disabled={!canAffordUpgrade || currentLevel >= 3}
                     onClick={() => onUpgradeProperty(tile.id)}
-                    className="cartoon-btn flex-1 py-2 px-3 rounded-xl bg-amber-400 hover:bg-amber-500 disabled:bg-slate-300 disabled:text-slate-500 text-[#2B2118] text-xs font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                    className="cartoon-btn flex-1 py-[0.85cqh] px-[0.8cqw] rounded-[0.8cqw] bg-amber-400 hover:bg-amber-500 disabled:bg-slate-300 disabled:text-slate-500 text-[#2B2118] font-extrabold inline-flex items-center justify-center gap-[0.35cqw] cursor-pointer disabled:cursor-not-allowed"
+                    style={{ fontSize: 'clamp(8px, 1cqw, 13px)' }}
                   >
-                    <ArrowUpCircle className="w-4 h-4" />
-                    <span>
+                    <ArrowUpCircle className="w-[1.1cqw] h-[1.1cqw] shrink-0" />
+                    <span className="truncate">
                       Upgrade Lv.{nextLevel} ({formatRupiah(upgradeCost)})
                     </span>
                   </button>
                   <button
                     type="button"
                     onClick={onSkipProperty}
-                    className="cartoon-btn py-2 px-3 rounded-xl bg-white hover:bg-amber-50 text-[#2B2118] text-xs font-extrabold cursor-pointer"
+                    className="cartoon-btn py-[0.85cqh] px-[0.9cqw] rounded-[0.8cqw] bg-white hover:bg-amber-50 text-[#2B2118] font-extrabold cursor-pointer shrink-0"
+                    style={{ fontSize: 'clamp(8px, 1cqw, 13px)' }}
                   >
                     Nanti
                   </button>
@@ -210,7 +239,8 @@ export const CardModal: React.FC<CardModalProps> = ({
                 <button
                   type="button"
                   onClick={onCloseModal}
-                  className="cartoon-btn w-full py-2 px-4 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-extrabold cursor-pointer"
+                  className="cartoon-btn w-full py-[0.85cqh] px-[1cqw] rounded-[0.8cqw] bg-orange-500 hover:bg-orange-600 text-white font-extrabold cursor-pointer"
+                  style={{ fontSize: 'clamp(9px, 1.05cqw, 14px)' }}
                 >
                   Tutup
                 </button>
@@ -225,12 +255,14 @@ export const CardModal: React.FC<CardModalProps> = ({
   // 2. DRAMA KELUARGA OR REZEKI NOMPLOK CARD
   if (modal.type === 'card') {
     const isDrama = modal.card.deck === 'drama';
-    const cardBg = isDrama ? ASSETS.CARDS.drama : ASSETS.CARDS.rezeki;
+    const cardBg = getResolvedAssetUrl(
+      isDrama ? ASSETS.CARDS.drama : ASSETS.CARDS.rezeki
+    );
     const player = players.find((p) => p.id === modal.playerId);
 
     return (
-      <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-2 sm:p-4">
-        <div className="relative w-[min(92vw,360px,calc(88dvh*1792/2400))] aspect-[1792/2400] rounded-2xl overflow-hidden shadow-2xl">
+      <div className="absolute inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-[2cqw]">
+        <div className="relative h-[88cqh] max-w-[90cqw] aspect-[1792/2400] rounded-[1.4cqw] overflow-hidden shadow-2xl">
           {!imgFailed ? (
             <img
               src={cardBg}
@@ -241,36 +273,45 @@ export const CardModal: React.FC<CardModalProps> = ({
             />
           ) : (
             <div
-              className={`absolute inset-0 border-4 border-[#2B2118] rounded-2xl ${
+              className={`absolute inset-0 border-4 border-[#2B2118] rounded-[1.4cqw] ${
                 isDrama ? 'bg-orange-100' : 'bg-emerald-100'
               }`}
             />
           )}
 
-          {/* Bottom blank card area: Drama (43%..90%), Rezeki (48%..90%) */}
           <div
-            className={`absolute left-[13%] right-[13%] bottom-[10%] flex flex-col justify-between p-2 sm:p-2.5 text-[#2B2118] overflow-y-auto ${
+            className={`absolute left-[13%] right-[13%] bottom-[10%] flex flex-col justify-between p-[1cqw] text-[#2B2118] overflow-y-auto ${
               isDrama ? 'top-[42%]' : 'top-[47%]'
             }`}
           >
-            <div className="text-center space-y-1.5">
-              <div className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-[#6B5847]">
+            <div className="text-center space-y-[0.8cqh]">
+              <div
+                className="font-extrabold uppercase tracking-wider text-[#6B5847]"
+                style={{ fontSize: 'clamp(8px, 0.95cqw, 12px)' }}
+              >
                 {isDrama ? 'Kartu Drama Keluarga' : 'Kartu Rezeki Nomplok'} · {player?.name}
               </div>
-              <h3 className="font-display text-base sm:text-lg font-bold leading-snug text-[#2B2118]">
+              <h3
+                className="font-display font-bold leading-snug text-[#2B2118]"
+                style={{ fontSize: 'clamp(11px, 1.4cqw, 18px)' }}
+              >
                 {modal.card.title}
               </h3>
-              <p className="text-xs sm:text-sm text-[#4A3B2C] leading-snug">
+              <p
+                className="text-[#4A3B2C] leading-snug"
+                style={{ fontSize: 'clamp(9px, 1.08cqw, 14px)' }}
+              >
                 {modal.card.description}
               </p>
 
               {modal.card.amount && (
                 <div
-                  className={`inline-block mt-1 px-3 py-1 rounded-xl border-2 border-[#2B2118] font-extrabold text-xs sm:text-sm tabular-nums ${
+                  className={`inline-block mt-[0.5cqh] px-[1.1cqw] py-[0.5cqh] rounded-[0.8cqw] border-[1.5px] border-[#2B2118] font-extrabold tabular-nums ${
                     isDrama
                       ? 'bg-rose-500 text-white'
                       : 'bg-emerald-500 text-white'
                   }`}
+                  style={{ fontSize: 'clamp(9px, 1.15cqw, 15px)' }}
                 >
                   {isDrama ? '-' : '+'}
                   {formatRupiah(modal.card.amount)}
@@ -286,17 +327,21 @@ export const CardModal: React.FC<CardModalProps> = ({
               <button
                 type="button"
                 onClick={onResolveCard}
-                className={`cartoon-btn w-full py-2.5 px-4 rounded-xl text-white font-display text-sm sm:text-base font-bold cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                className={`cartoon-btn w-full py-[1cqh] px-[1.2cqw] rounded-[0.9cqw] text-white font-display font-bold cursor-pointer inline-flex items-center justify-center gap-[0.5cqw] ${
                   isDrama
                     ? 'bg-orange-600 hover:bg-orange-700'
                     : 'bg-emerald-600 hover:bg-emerald-700'
                 }`}
+                style={{ fontSize: 'clamp(10px, 1.25cqw, 16px)' }}
               >
-                <Sparkles className="w-4 h-4" />
+                <Sparkles className="w-[1.2cqw] h-[1.2cqw]" />
                 <span>{isDrama ? 'Terima Nasib!' : 'Klaim Rezeki!'}</span>
               </button>
             ) : (
-              <div className="py-2.5 px-3 rounded-xl bg-amber-100 border-2 border-[#2B2118] text-center text-xs font-extrabold text-[#2B2118]">
+              <div
+                className="py-[0.9cqh] px-[1cqw] rounded-[0.8cqw] bg-amber-100 border border-[#2B2118] text-center font-extrabold text-[#2B2118]"
+                style={{ fontSize: 'clamp(8px, 1.05cqw, 13px)' }}
+              >
                 Giliran {player?.name} sedang jalan...
               </div>
             )}
@@ -312,18 +357,24 @@ export const CardModal: React.FC<CardModalProps> = ({
     const bagFull = (player?.traps.length || 0) >= 2;
 
     return (
-      <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4">
-        <div className="cartoon-box bg-[#FFFDF7] rounded-2xl w-full max-w-lg max-h-[90dvh] overflow-y-auto p-4 sm:p-5 text-[#2B2118]">
-          <div className="flex items-center justify-between border-b-2 border-[#EFE2CC] pb-3 mb-4">
-            <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-xl bg-amber-400 border-2 border-[#2B2118] flex items-center justify-center">
-                <ShoppingBag className="w-5 h-5 text-[#2B2118]" />
+      <div className="absolute inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-[2cqw]">
+        <div className="cartoon-box bg-[#FFFDF7] rounded-[1.5cqw] w-[min(68cqw,620px)] max-h-[88cqh] overflow-y-auto p-[1.8cqw] text-[#2B2118]">
+          <div className="flex items-center justify-between border-b border-[#EFE2CC] pb-[1.2cqh] mb-[1.5cqh]">
+            <div className="flex items-center gap-[1cqw]">
+              <div className="w-[3.4cqw] h-[3.4cqw] min-w-[28px] min-h-[28px] rounded-[0.8cqw] bg-amber-400 border-[1.5px] border-[#2B2118] flex items-center justify-center">
+                <ShoppingBag className="w-[1.8cqw] h-[1.8cqw] text-[#2B2118]" />
               </div>
               <div>
-                <h3 className="font-display text-lg font-bold">
+                <h3
+                  className="font-display font-bold"
+                  style={{ fontSize: 'clamp(12px, 1.5cqw, 19px)' }}
+                >
                   Toko Kelontong Keluarga
                 </h3>
-                <p className="text-xs text-[#6B5847]">
+                <p
+                  className="text-[#6B5847]"
+                  style={{ fontSize: 'clamp(9px, 1.05cqw, 13px)' }}
+                >
                   Stok tas {player?.name}: {player?.traps.length || 0}/2 perangkap · Saldo{' '}
                   <span className="font-bold tabular-nums">
                     {formatRupiah(player?.money || 0)}
@@ -335,20 +386,23 @@ export const CardModal: React.FC<CardModalProps> = ({
               <button
                 type="button"
                 onClick={onCloseModal}
-                className="p-1.5 rounded-lg hover:bg-amber-100 cursor-pointer"
+                className="p-[0.5cqw] rounded-[0.7cqw] hover:bg-amber-100 cursor-pointer"
                 aria-label="Tutup toko"
               >
-                <X className="w-5 h-5" />
+                <X className="w-[1.5cqw] h-[1.5cqw]" />
               </button>
             )}
           </div>
 
           {bagFull ? (
-            <div className="p-4 rounded-xl bg-amber-100 border-2 border-[#2B2118] text-center text-sm font-bold mb-4">
+            <div
+              className="p-[1.5cqw] rounded-[1cqw] bg-amber-100 border border-[#2B2118] text-center font-bold mb-[1.5cqh]"
+              style={{ fontSize: 'clamp(10px, 1.15cqw, 14px)' }}
+            >
               Tas perangkapmu sudah penuh (maksimal 2 perangkap)! Pasang dulu di papan pada giliranmu.
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+            <div className="grid grid-cols-2 gap-[1cqw] mb-[1.5cqh]">
               {TRAP_TYPES.map((tType) => {
                 const meta = TRAP_CATALOG[tType];
                 const canAfford = (player?.money || 0) >= meta.price;
@@ -358,30 +412,36 @@ export const CardModal: React.FC<CardModalProps> = ({
                     type="button"
                     disabled={!isLocalTurn || !canAfford || bagFull}
                     onClick={() => onBuyTrap(tType)}
-                    className="cartoon-btn bg-white hover:bg-amber-50 disabled:opacity-50 rounded-xl p-3 flex items-center gap-3 text-left cursor-pointer disabled:cursor-not-allowed"
+                    className="cartoon-btn bg-white hover:bg-amber-50 disabled:opacity-50 rounded-[1cqw] p-[1cqw] flex items-center gap-[0.9cqw] text-left cursor-pointer disabled:cursor-not-allowed"
                   >
                     <div
-                      className="w-14 h-14 rounded-full border-2 border-[#2B2118] shrink-0 flex items-center justify-center p-1 overflow-hidden"
+                      className="w-[4.2cqw] h-[4.2cqw] min-w-[34px] min-h-[34px] rounded-full border-[1.5px] border-[#2B2118] shrink-0 flex items-center justify-center p-[0.3cqw] overflow-hidden"
                       style={{ backgroundColor: meta.badgeBg }}
                     >
-                      <SpriteAnimator
+                      <PaperCutout
                         src={meta.spriteUrl}
                         alt={meta.name}
-                        aspectRatio={tType === 'petasan' ? '300 / 396' : '1 / 1'}
-                        animate={true}
-                        animationType="trap"
-                        sticker="sm"
-                        className="h-full"
+                        className="w-full h-full"
+                        withShadow={false}
                       />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="font-bold text-sm text-[#2B2118]">
+                      <div
+                        className="font-bold text-[#2B2118]"
+                        style={{ fontSize: 'clamp(10px, 1.15cqw, 14px)' }}
+                      >
                         {meta.name}
                       </div>
-                      <div className="text-[11px] text-[#5C4B3B] leading-snug mb-1">
+                      <div
+                        className="text-[#5C4B3B] leading-snug mb-[0.3cqh]"
+                        style={{ fontSize: 'clamp(8px, 0.95cqw, 12px)' }}
+                      >
                         {meta.effectText}
                       </div>
-                      <div className="text-xs font-extrabold text-emerald-700 tabular-nums">
+                      <div
+                        className="font-extrabold text-emerald-700 tabular-nums"
+                        style={{ fontSize: 'clamp(9px, 1.05cqw, 13px)' }}
+                      >
                         {formatRupiah(meta.price)}
                       </div>
                     </div>
@@ -395,12 +455,16 @@ export const CardModal: React.FC<CardModalProps> = ({
             <button
               type="button"
               onClick={onCloseModal}
-              className="cartoon-btn w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-sm cursor-pointer"
+              className="cartoon-btn w-full py-[1cqh] rounded-[0.9cqw] bg-slate-800 hover:bg-slate-900 text-white font-bold cursor-pointer"
+              style={{ fontSize: 'clamp(10px, 1.15cqw, 14px)' }}
             >
               Selesai Belanja
             </button>
           ) : (
-            <div className="py-2.5 px-3 rounded-xl bg-amber-100 border-2 border-[#2B2118] text-center text-xs font-extrabold text-[#2B2118]">
+            <div
+              className="py-[1cqh] px-[1.2cqw] rounded-[0.9cqw] bg-amber-100 border border-[#2B2118] text-center font-extrabold text-[#2B2118]"
+              style={{ fontSize: 'clamp(9px, 1.05cqw, 13px)' }}
+            >
               Giliran {player?.name} sedang jalan...
             </div>
           )}
@@ -416,35 +480,44 @@ export const CardModal: React.FC<CardModalProps> = ({
     const owner = players.find((p) => p.id === modal.ownerId);
 
     return (
-      <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4">
-        <div className="cartoon-box bg-[#FFFDF7] rounded-2xl w-full max-w-sm max-h-[90dvh] overflow-y-auto p-4 sm:p-5 text-center text-[#2B2118]">
-          <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-rose-600 uppercase tracking-wider mb-2">
-            <Flame className="w-4 h-4" />
+      <div className="absolute inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-[2cqw]">
+        <div className="cartoon-box bg-[#FFFDF7] rounded-[1.5cqw] w-[min(46cqw,420px)] max-h-[88cqh] overflow-y-auto p-[1.8cqw] text-center text-[#2B2118]">
+          <div
+            className="inline-flex items-center gap-[0.4cqw] font-extrabold text-rose-600 uppercase tracking-wider mb-[1cqh]"
+            style={{ fontSize: 'clamp(9px, 1cqw, 13px)' }}
+          >
+            <Flame className="w-[1.2cqw] h-[1.2cqw]" />
             <span>Perangkap Terinjak!</span>
           </div>
 
           <div
-            className="w-28 h-28 mx-auto rounded-full border-[3px] border-[#2B2118] shadow-[0_4px_0_#2B2118] flex items-center justify-center p-2 mb-3 overflow-hidden"
+            className="w-[8.5cqw] h-[8.5cqw] min-w-[64px] min-h-[64px] mx-auto rounded-full border-2 border-[#2B2118] shadow-[0_0.45cqh_0_#2B2118] flex items-center justify-center p-[0.6cqw] mb-[1.2cqh] overflow-hidden"
             style={{ backgroundColor: meta.badgeBg }}
           >
-            <SpriteAnimator
+            <PaperCutout
               src={meta.spriteUrl}
               alt={meta.name}
-              aspectRatio={modal.trapType === 'petasan' ? '300 / 396' : '1 / 1'}
-              animate={true}
-              animationType="trap"
-              sticker="sm"
-              className="h-full"
+              className="w-full h-full"
+              withShadow={false}
             />
           </div>
 
-          <h3 className="font-display text-xl font-bold mb-1">
+          <h3
+            className="font-display font-bold mb-[0.5cqh]"
+            style={{ fontSize: 'clamp(13px, 1.65cqw, 22px)' }}
+          >
             {meta.reactionTitle}
           </h3>
-          <p className="text-xs font-bold text-[#6B5847] mb-2">
+          <p
+            className="font-bold text-[#6B5847] mb-[0.9cqh]"
+            style={{ fontSize: 'clamp(9px, 1.05cqw, 13px)' }}
+          >
             {victim?.name} kena jebakan {meta.name} milik {owner?.name}!
           </p>
-          <p className="text-sm text-[#3E3125] bg-amber-50 border-2 border-[#EADBC4] rounded-xl p-3 mb-4">
+          <p
+            className="text-[#3E3125] bg-amber-50 border border-[#EADBC4] rounded-[0.9cqw] p-[1cqw] mb-[1.4cqh]"
+            style={{ fontSize: 'clamp(9px, 1.15cqw, 14px)' }}
+          >
             {modal.detail}
           </p>
 
@@ -452,12 +525,16 @@ export const CardModal: React.FC<CardModalProps> = ({
             <button
               type="button"
               onClick={onCloseModal}
-              className="cartoon-btn w-full py-2.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-display font-bold text-base cursor-pointer"
+              className="cartoon-btn w-full py-[1cqh] rounded-[0.9cqw] bg-rose-500 hover:bg-rose-600 text-white font-display font-bold cursor-pointer"
+              style={{ fontSize: 'clamp(10px, 1.25cqw, 16px)' }}
             >
               Waduh! Lanjutkan
             </button>
           ) : (
-            <div className="py-2.5 px-3 rounded-xl bg-amber-100 border-2 border-[#2B2118] text-center text-xs font-extrabold text-[#2B2118]">
+            <div
+              className="py-[1cqh] px-[1.2cqw] rounded-[0.9cqw] bg-amber-100 border border-[#2B2118] text-center font-extrabold text-[#2B2118]"
+              style={{ fontSize: 'clamp(9px, 1.05cqw, 13px)' }}
+            >
               Giliran {victim?.name} sedang jalan...
             </div>
           )}

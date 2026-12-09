@@ -106,7 +106,7 @@ export type ActiveModal =
 
 export type GamePhase = 'LOBBY' | 'PLAYING' | 'GAME_OVER';
 
-export type ThrowablePropType = 'sendal' | 'bantal' | 'kertas' | 'kacang';
+export type ThrowablePropType = 'sendal' | 'pot' | 'bunga' | 'palu';
 
 export interface FlyingThrow {
   id: string;

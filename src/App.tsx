@@ -28,7 +28,6 @@ import {
 } from './types/game';
 import { formatCompactRupiah, formatRupiah } from './utils/format';
 import { soundEngine } from './utils/sound';
-import { preloadTransparentSprites } from './utils/chromaKey';
 import {
   ClientActionPayload,
   createPeerInstance,
@@ -44,27 +43,14 @@ import {
   LobbyScreen,
   OnlineSessionInfo,
   PlayerSetupConfig,
+  sanitizePlayerName,
 } from './components/LobbyScreen';
+import { PreloaderScreen } from './components/PreloaderScreen';
 import { GameBoard } from './components/GameBoard';
-import { PlayerSidebar } from './components/PlayerSidebar';
 import { CardModal } from './components/CardModal';
 import { VictoryModal } from './components/VictoryModal';
 import { THROW_PROPS, ThrowPropsOverlay } from './components/ThrowPropsLayer';
 import { GameMenuModal, GameMenuTab } from './components/GameMenuModal';
-import { QuickThrowModal } from './components/QuickThrowModal';
-import { LiveChatPanel } from './components/LiveChatPanel';
-import { SpriteAnimator } from './components/SpriteAnimator';
-import {
-  Volume2,
-  VolumeX,
-  Home,
-  Wifi,
-  Maximize2,
-  Minimize2,
-  Menu,
-  Send,
-  ShieldAlert,
-} from 'lucide-react';
 
 function shuffleArray<T>(items: T[]): T[] {
   const arr = [...items];
@@ -124,6 +110,7 @@ const INITIAL_ONLINE_STATE: OnlineSessionInfo = {
 };
 
 export default function App() {
+  const [assetsLoaded, setAssetsLoaded] = useState<boolean>(false);
   const [phase, setPhase] = useState<GamePhase>('LOBBY');
   const [players, setPlayers] = useState<Player[]>([]);
   const [currentPlayerIndex, setCurrentPlayerIndex] = useState<number>(0);
@@ -149,8 +136,8 @@ export default function App() {
   const [flyingThrows, setFlyingThrows] = useState<FlyingThrow[]>([]);
   const [hitReactions, setHitReactions] = useState<Record<number, string>>({});
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
   const [turnStatusText, setTurnStatusText] = useState<string>('');
-  const [quickThrowOpen, setQuickThrowOpen] = useState<boolean>(false);
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [menuTab, setMenuTab] = useState<GameMenuTab>('players');
   const [isNonLaptop, setIsNonLaptop] = useState<boolean>(detectNonLaptopDevice);
@@ -158,6 +145,23 @@ export default function App() {
     Boolean(getFullscreenElement())
   );
   const [supportsFullscreen] = useState<boolean>(supportsFullscreenApi);
+
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const activeTimersRef = useRef<Set<number>>(new Set());
+
+  const scheduleTimeout = useCallback((fn: () => void, ms: number): number => {
+    const id = window.setTimeout(() => {
+      activeTimersRef.current.delete(id);
+      fn();
+    }, ms);
+    activeTimersRef.current.add(id);
+    return id;
+  }, []);
+
+  const clearAllTimers = useCallback(() => {
+    activeTimersRef.current.forEach((id) => window.clearTimeout(id));
+    activeTimersRef.current.clear();
+  }, []);
 
   // Online multiplayer state
   const [onlineState, setOnlineState] =
@@ -190,6 +194,8 @@ export default function App() {
   const activeModalRef = useRef<ActiveModal>(activeModal);
   const pendingTrapActionRef = useRef<(() => void) | null>(null);
   const gameSessionIdRef = useRef<number>(0);
+  const menuOpenRef = useRef<boolean>(menuOpen);
+  const menuTabRef = useRef<GameMenuTab>(menuTab);
 
   phaseRef.current = phase;
   playersRef.current = players;
@@ -203,14 +209,8 @@ export default function App() {
   canRollRef.current = canRoll;
   isAnimatingTurnRef.current = isAnimatingTurn;
   activeModalRef.current = activeModal;
-
-  // Preload all character & trap sprites through offscreen Canvas Chroma-Key
-  useEffect(() => {
-    preloadTransparentSprites([
-      ...Object.values(ASSETS.CHARACTERS),
-      ...Object.values(ASSETS.TRAPS),
-    ]);
-  }, []);
+  menuOpenRef.current = menuOpen;
+  menuTabRef.current = menuTab;
 
   useEffect(() => {
     soundEngine.setMuted(muted);
@@ -270,6 +270,9 @@ export default function App() {
   const openMenu = useCallback((tab: GameMenuTab = 'players') => {
     setMenuTab(tab);
     setMenuOpen(true);
+    if (tab === 'chat') {
+      setUnreadChatCount(0);
+    }
   }, []);
 
   const cleanupPeer = useCallback(() => {
@@ -306,10 +309,11 @@ export default function App() {
 
   useEffect(() => {
     return () => {
+      clearAllTimers();
       soundEngine.stopBgm();
       cleanupPeer();
     };
-  }, [cleanupPeer]);
+  }, [cleanupPeer, clearAllTimers]);
 
   const broadcastPacket = useCallback((packet: PeerPacket) => {
     if (onlineStateRef.current.role !== 'host') return;
@@ -417,19 +421,19 @@ export default function App() {
 
   const triggerShake = useCallback(() => {
     setScreenShake(true);
-    setTimeout(() => setScreenShake(false), 620);
+    scheduleTimeout(() => setScreenShake(false), 620);
     if (onlineStateRef.current.role === 'host') {
       broadcastPacket({ type: 'GAME_EVENT', event: { kind: 'SHAKE' } });
     }
-  }, [broadcastPacket]);
+  }, [broadcastPacket, scheduleTimeout]);
 
   const spawnFloatingDelta = useCallback(
     (playerId: number, amount: number, shouldBroadcast = true) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       setFloatingDeltas((prev) => [...prev, { id, playerId, amount }]);
-      setTimeout(() => {
+      scheduleTimeout(() => {
         setFloatingDeltas((prev) => prev.filter((d) => d.id !== id));
-      }, 1650);
+      }, 1550);
 
       if (shouldBroadcast && onlineStateRef.current.role === 'host') {
         broadcastPacket({
@@ -438,7 +442,7 @@ export default function App() {
         });
       }
     },
-    [broadcastPacket]
+    [broadcastPacket, scheduleTimeout]
   );
 
   const animateThrowPropVisual = useCallback(
@@ -451,6 +455,12 @@ export default function App() {
       const propMeta = THROW_PROPS.find((p) => p.id === prop);
       if (!propMeta) return;
 
+      const stageRect = stageRef.current?.getBoundingClientRect();
+      const offsetX = stageRect?.left ?? 0;
+      const offsetY = stageRect?.top ?? 0;
+      const stageW = stageRect?.width ?? window.innerWidth;
+      const stageH = stageRect?.height ?? window.innerHeight;
+
       const fromPawnEl = document.querySelector(
         `[data-pawn-player-id="${fromPlayerId}"]`
       ) as HTMLElement | null;
@@ -462,17 +472,17 @@ export default function App() {
       const endRect = toPawnEl?.getBoundingClientRect();
 
       const startX = startRect
-        ? startRect.left + startRect.width / 2
-        : window.innerWidth * 0.75;
+        ? startRect.left + startRect.width / 2 - offsetX
+        : stageW * 0.75;
       const startY = startRect
-        ? startRect.top + startRect.height / 2
-        : window.innerHeight * 0.5;
+        ? startRect.top + startRect.height / 2 - offsetY
+        : stageH * 0.5;
       const endX = endRect
-        ? endRect.left + endRect.width / 2
-        : window.innerWidth * 0.35;
+        ? endRect.left + endRect.width / 2 - offsetX
+        : stageW * 0.35;
       const endY = endRect
-        ? endRect.top + endRect.height / 2
-        : window.innerHeight * 0.4;
+        ? endRect.top + endRect.height / 2 - offsetY
+        : stageH * 0.4;
 
       const id = `throw-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       soundEngine.playThrowWhoosh();
@@ -481,27 +491,27 @@ export default function App() {
         { id, prop, fromPlayerId, toPlayerId, startX, startY, endX, endY },
       ]);
 
-      setTimeout(() => {
+      scheduleTimeout(() => {
         soundEngine.playPropImpact(prop);
         setHitReactions((prev) => ({
           ...prev,
           [toPlayerId]: propMeta.reaction,
         }));
-      }, 850);
+      }, 700);
 
-      setTimeout(() => {
+      scheduleTimeout(() => {
         setFlyingThrows((prev) => prev.filter((item) => item.id !== id));
-      }, 920);
+      }, 770);
 
-      setTimeout(() => {
+      scheduleTimeout(() => {
         setHitReactions((prev) => {
           const copy = { ...prev };
           delete copy[toPlayerId];
           return copy;
         });
-      }, 2150);
+      }, 1250);
     },
-    []
+    [scheduleTimeout]
   );
 
   const addLog = useCallback(
@@ -581,23 +591,28 @@ export default function App() {
 
   const startGameSession = useCallback(
     (setups: PlayerSetupConfig[], startingMoney: number) => {
+      clearAllTimers();
       gameSessionIdRef.current += 1;
-      const newPlayers: Player[] = setups.map((cfg, idx) => ({
-        id: idx + 1,
-        name: cfg.name,
-        character: cfg.character,
-        color: cfg.color,
-        colorName: cfg.colorName,
-        money: startingMoney,
-        position: 0,
-        inJail: false,
-        jailTurns: 0,
-        skipTurns: 0,
-        scoldedRounds: 0,
-        traps: [TRAP_TYPES[idx % TRAP_TYPES.length]],
-        bankrupt: false,
-        isWalking: false,
-      }));
+      const newPlayers: Player[] = setups.map((cfg, idx) => {
+        const charMeta =
+          CHARACTER_LIST.find((c) => c.id === cfg.character) || CHARACTER_LIST[0];
+        return {
+          id: idx + 1,
+          name: sanitizePlayerName(cfg.name).trim() || charMeta.defaultName,
+          character: charMeta.id,
+          color: charMeta.color,
+          colorName: charMeta.colorName,
+          money: startingMoney,
+          position: 0,
+          inJail: false,
+          jailTurns: 0,
+          skipTurns: 0,
+          scoldedRounds: 0,
+          traps: [TRAP_TYPES[idx % TRAP_TYPES.length]],
+          bankrupt: false,
+          isWalking: false,
+        };
+      });
 
       playersRef.current = newPlayers;
       propertiesRef.current = createInitialProperties();
@@ -630,7 +645,11 @@ export default function App() {
       setTurnCount(1);
       setWinner(null);
       setChatMessages([]);
-      setQuickThrowOpen(false);
+      setUnreadChatCount(0);
+      setMenuOpen(false);
+      setFloatingDeltas([]);
+      setFlyingThrows([]);
+      setHitReactions({});
       setTurnStatusText(`Giliran ${newPlayers[0].name} Jalan!`);
       setLogs([
         {
@@ -643,7 +662,7 @@ export default function App() {
       setPhase('PLAYING');
       soundEngine.startBgm();
     },
-    []
+    [clearAllTimers]
   );
 
   const handleStartLocalGame = (
@@ -955,7 +974,7 @@ export default function App() {
         playersRef.current.find((p) => p.id === playerId)?.position || 0;
 
       for (let i = 0; i < steps; i++) {
-        await sleep(500);
+        await sleep(450);
         if (gameSessionIdRef.current !== sessionId) return currentPos;
 
         currentPos = (currentPos + direction + BOARD_TILE_COUNT) % BOARD_TILE_COUNT;
@@ -1016,7 +1035,7 @@ export default function App() {
       emitSfx('trap_trigger');
 
       if (trap.type === 'lem') {
-        setTimeout(() => emitSfx('sticky'), 120);
+        scheduleTimeout(() => emitSfx('sticky'), 120);
         playersRef.current = playersRef.current.map((p) =>
           p.id === playerId ? { ...p, skipTurns: p.skipTurns + 1 } : p
         );
@@ -1028,7 +1047,7 @@ export default function App() {
         );
         pendingTrapActionRef.current = () => resolveTileEffect(playerId, tileId);
       } else if (trap.type === 'kotoran') {
-        setTimeout(() => emitSfx('sticky'), 120);
+        scheduleTimeout(() => emitSfx('sticky'), 120);
         const fine = 50000;
         detail = `Sepatu ${victim.name} harus dicuci kilat! Otomatis bayar ${formatRupiah(fine)} ke ${owner.name}.`;
         addLog(
@@ -1041,7 +1060,7 @@ export default function App() {
           ? () => finishTurnStep(false)
           : () => resolveTileEffect(playerId, tileId);
       } else if (trap.type === 'petasan') {
-        setTimeout(() => emitSfx('explosion'), 120);
+        scheduleTimeout(() => emitSfx('explosion'), 120);
         triggerShake();
         detail = `DUAAAR! ${victim.name} kaget setengah mati dan langsung terpental mundur 3 petak!`;
         addLog(
@@ -1053,7 +1072,7 @@ export default function App() {
           resolveTileEffect(playerId, pushedPos);
         };
       } else if (trap.type === 'tetangga') {
-        setTimeout(() => emitSfx('scold'), 120);
+        scheduleTimeout(() => emitSfx('scold'), 120);
         playersRef.current = playersRef.current.map((p) =>
           p.id === playerId ? { ...p, scoldedRounds: 1 } : p
         );
@@ -1083,6 +1102,7 @@ export default function App() {
       emitSfx,
       finishTurnStep,
       resolveTileEffect,
+      scheduleTimeout,
       triggerShake,
       walkSteps,
     ]
@@ -1572,14 +1592,14 @@ export default function App() {
         });
       }
 
-      setTimeout(() => {
+      scheduleTimeout(() => {
         addLog(
           `${fromPlayer.name} melempar ${propMeta.name} ke ${toPlayer.name}! (${propMeta.reaction})`,
-          prop === 'bantal' || prop === 'kacang' ? 'good' : 'trap'
+          prop === 'bunga' ? 'good' : 'trap'
         );
-      }, 850);
+      }, 700);
     },
-    [addLog, animateThrowPropVisual, broadcastPacket]
+    [addLog, animateThrowPropVisual, broadcastPacket, scheduleTimeout]
   );
 
   const executeSendChat = useCallback((senderId: number, rawText: string) => {
@@ -1598,6 +1618,9 @@ export default function App() {
     };
     soundEngine.playChatPop();
     setChatMessages((prev) => [...prev.slice(-59), entry]);
+    if (!menuOpenRef.current || menuTabRef.current !== 'chat') {
+      setUnreadChatCount((c) => c + 1);
+    }
   }, []);
 
   // Process incoming Client Actions on the authoritative Host
@@ -1750,13 +1773,19 @@ export default function App() {
               const nextId =
                 Math.max(0, ...onlineMembersRef.current.map((m) => m.playerId)) +
                 1;
+              const charMeta =
+                CHARACTER_LIST.find((c) => c.id === packet.character) ||
+                CHARACTER_LIST[0];
+              const cleanName =
+                sanitizePlayerName(packet.name || '').trim() ||
+                charMeta.defaultName;
               const newMember: OnlineLobbyMember = {
                 peerId: conn.peer,
                 playerId: nextId,
-                name: packet.name || `Pemain ${nextId}`,
-                character: packet.character,
-                color: packet.color,
-                colorName: packet.colorName,
+                name: cleanName,
+                character: charMeta.id,
+                color: charMeta.color,
+                colorName: charMeta.colorName,
                 isHost: false,
               };
               hostConnectionsRef.current.set(conn.peer, conn);
@@ -1767,14 +1796,19 @@ export default function App() {
               });
               broadcastLobbyMembers(roomCode);
             } else if (packet.type === 'UPDATE_PROFILE') {
+              const charMeta =
+                CHARACTER_LIST.find((c) => c.id === packet.character) ||
+                CHARACTER_LIST[0];
               onlineMembersRef.current = onlineMembersRef.current.map((m) =>
                 m.peerId === conn.peer
                   ? {
                       ...m,
-                      name: packet.name || m.name,
-                      character: packet.character,
-                      color: packet.color,
-                      colorName: packet.colorName,
+                      name:
+                        sanitizePlayerName(packet.name || '').trim() ||
+                        charMeta.defaultName,
+                      character: charMeta.id,
+                      color: charMeta.color,
+                      colorName: charMeta.colorName,
                     }
                   : m
               );
@@ -1909,10 +1943,12 @@ export default function App() {
           } else if (packet.type === 'STATE_SYNC') {
             const s = packet.state;
             if (phaseRef.current === 'LOBBY' && s.phase === 'PLAYING') {
-              soundEngine.startBgm();
+              soundEngine.startBacksound();
             }
-            if (s.phase === 'GAME_OVER' || s.phase === 'LOBBY') {
+            if (s.phase === 'GAME_OVER') {
               soundEngine.stopBgm();
+            } else if (s.phase === 'LOBBY') {
+              soundEngine.startBacksound();
             }
 
             setPhase(s.phase);
@@ -1931,6 +1967,9 @@ export default function App() {
               const next = s.chatMessages || [];
               if (next.length > prev.length) {
                 soundEngine.playChatPop();
+                if (!menuOpenRef.current || menuTabRef.current !== 'chat') {
+                  setUnreadChatCount((c) => c + (next.length - prev.length));
+                }
               }
               return next;
             });
@@ -1949,7 +1988,7 @@ export default function App() {
               playLocalSfx(ev.sfx);
             } else if (ev.kind === 'SHAKE') {
               setScreenShake(true);
-              setTimeout(() => setScreenShake(false), 620);
+              scheduleTimeout(() => setScreenShake(false), 620);
             } else if (ev.kind === 'DELTA') {
               spawnFloatingDelta(ev.playerId, ev.amount, false);
             } else if (ev.kind === 'THROW_PROP') {
@@ -1961,7 +2000,7 @@ export default function App() {
               );
             }
           } else if (packet.type === 'RETURN_LOBBY') {
-            soundEngine.stopBgm();
+            soundEngine.startBacksound();
             setPhase('LOBBY');
             setActiveModal(null);
             setWinner(null);
@@ -1969,7 +2008,7 @@ export default function App() {
         });
 
         conn.on('close', () => {
-          soundEngine.stopBgm();
+          soundEngine.startBacksound();
           cleanupPeer();
           setPhase('LOBBY');
           setOnlineState({
@@ -2040,7 +2079,7 @@ export default function App() {
   }, [enterFullscreen, startGameSession]);
 
   const handleLeaveOnlineRoom = useCallback(() => {
-    soundEngine.stopBgm();
+    soundEngine.startBacksound();
     cleanupPeer();
     setPhase('LOBBY');
   }, [cleanupPeer]);
@@ -2211,8 +2250,14 @@ export default function App() {
   };
 
   const handleReturnToLobby = () => {
+    clearAllTimers();
     gameSessionIdRef.current += 1;
-    soundEngine.stopBgm();
+    soundEngine.startBacksound();
+    setFloatingDeltas([]);
+    setFlyingThrows([]);
+    setHitReactions({});
+    setMenuOpen(false);
+    setUnreadChatCount(0);
     if (onlineState.role === 'host') {
       broadcastPacket({ type: 'RETURN_LOBBY' });
       setPhase('LOBBY');
@@ -2226,132 +2271,32 @@ export default function App() {
     setWinner(null);
   };
 
-  if (phase === 'LOBBY') {
-    return (
-      <LobbyScreen
-        onlineState={onlineState}
-        onStartLocalGame={handleStartLocalGame}
-        onCreateOnlineRoom={handleCreateOnlineRoom}
-        onJoinOnlineRoom={handleJoinOnlineRoom}
-        onUpdateOnlineProfile={handleUpdateOnlineProfile}
-        onStartOnlineGame={handleStartOnlineGame}
-        onLeaveOnlineRoom={handleLeaveOnlineRoom}
-        isNonLaptop={isNonLaptop}
-        isFullscreen={isFullscreen}
-        supportsFullscreen={supportsFullscreen}
-        onEnterFullscreen={() => void enterFullscreen()}
-      />
-    );
-  }
-
   return (
-    <div className="h-[100dvh] w-full overflow-hidden bg-[#FFF8EB] text-[#2B2118] flex flex-col select-none">
-      {/* Compact Top Bar */}
-      <header className="shrink-0 bg-white border-b-[2.5px] border-[#2B2118] px-2.5 sm:px-5 py-1.5 sm:py-2 flex items-center justify-between gap-2 z-30">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="font-display text-sm sm:text-lg font-bold tracking-tight text-[#2B2118] truncate">
-            MONOPOLI : <span className="text-orange-600">DRAMA KELUARGA</span>
-          </div>
-        </div>
-
-        <div className="hidden lg:flex items-center gap-2 text-xs font-bold text-[#6B5847] shrink-0">
-          {isOnlineMode && (
-            <>
-              <span className="inline-flex items-center gap-1 text-sky-700">
-                <Wifi className="w-3.5 h-3.5" />
-                Room {onlineState.roomCode}
-              </span>
-              <span aria-hidden="true">·</span>
-            </>
-          )}
-          <span>Putaran {turnCount}</span>
-          <span aria-hidden="true">·</span>
-          <span>
-            Aktif: {players.filter((p) => !p.bankrupt).length}/{players.length}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          {isOnlineMode && (
-            <span className="lg:hidden inline-flex items-center gap-1 text-[10px] font-extrabold text-sky-700 bg-sky-50 border border-sky-300 px-1.5 py-0.5 rounded-lg">
-              <Wifi className="w-3 h-3" />
-              {onlineState.roomCode}
-            </span>
-          )}
-
-          <button
-            type="button"
-            onClick={() => openMenu('players')}
-            aria-label="Buka Menu"
-            className="cartoon-btn px-2.5 py-1 sm:py-1.5 rounded-xl bg-amber-300 hover:bg-amber-400 text-[#2B2118] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-          >
-            <Menu className="w-4 h-4" />
-            <span>Menu</span>
-          </button>
-
-          {supportsFullscreen && (
-            <button
-              type="button"
-              onClick={() => void toggleFullscreen()}
-              aria-label={isFullscreen ? 'Keluar Layar Penuh' : 'Layar Penuh'}
-              title={isFullscreen ? 'Keluar Layar Penuh' : 'Layar Penuh'}
-              className="cartoon-btn px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-xl bg-[#FFF8EB] hover:bg-amber-100 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-            >
-              {isFullscreen ? (
-                <Minimize2 className="w-4 h-4 text-sky-700" />
-              ) : (
-                <Maximize2 className="w-4 h-4 text-sky-700" />
-              )}
-              <span className="hidden md:inline">
-                {isFullscreen ? 'Keluar' : 'Layar Penuh'}
-              </span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setMuted((m) => !m)}
-            aria-label={muted ? 'Nyalakan Suara' : 'Matikan Suara'}
-            title={muted ? 'Nyalakan Suara' : 'Matikan Suara'}
-            className="cartoon-btn px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-xl bg-[#FFF8EB] hover:bg-amber-100 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-          >
-            {muted ? (
-              <VolumeX className="w-4 h-4 text-rose-600" />
-            ) : (
-              <Volume2 className="w-4 h-4 text-emerald-700" />
-            )}
-            <span className="hidden md:inline">{muted ? 'Bisu' : 'Suara'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleReturnToLobby}
-            aria-label="Kembali ke Lobby"
-            className="hidden sm:inline-flex cartoon-btn px-2.5 py-1 sm:py-1.5 rounded-xl bg-white hover:bg-amber-50 text-xs font-bold items-center gap-1 cursor-pointer whitespace-nowrap"
-          >
-            <Home className="w-4 h-4 text-orange-600" />
-            <span className="hidden md:inline">Lobby</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Mandatory Fullscreen Enforcement Prompt on Non-Laptop Devices */}
-      {isNonLaptop && supportsFullscreen && !isFullscreen && (
-        <button
-          type="button"
-          onClick={() => void enterFullscreen()}
-          className="shrink-0 w-full bg-orange-500 hover:bg-orange-600 text-white border-b-2 border-[#2B2118] px-3 py-1.5 text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer z-25"
-        >
-          <Maximize2 className="w-3.5 h-3.5 shrink-0 animate-pulse" />
-          <span>Mode Layar Penuh Wajib di HP/Tablet — Ketuk di Sini!</span>
-        </button>
-      )}
-
-      {/* Main Viewport-Locked Arena */}
-      <main className="flex-1 min-h-0 w-full overflow-hidden">
-        {/* Desktop Cockpit Layout (xl+) */}
-        <div className="hidden xl:grid xl:grid-cols-[minmax(0,1fr)_350px] gap-3 p-3 max-w-[1600px] mx-auto h-full min-h-0">
-          <div className="h-full min-h-0 min-w-0 flex items-center justify-center">
+    <div className="viewport-letterbox">
+      <div ref={stageRef} className="stage-16-9 select-none">
+        {!assetsLoaded ? (
+          <PreloaderScreen
+            onComplete={() => {
+              setAssetsLoaded(true);
+              soundEngine.startBacksound();
+            }}
+          />
+        ) : phase === 'LOBBY' ? (
+          <LobbyScreen
+            onlineState={onlineState}
+            onStartLocalGame={handleStartLocalGame}
+            onCreateOnlineRoom={handleCreateOnlineRoom}
+            onJoinOnlineRoom={handleJoinOnlineRoom}
+            onUpdateOnlineProfile={handleUpdateOnlineProfile}
+            onStartOnlineGame={handleStartOnlineGame}
+            onLeaveOnlineRoom={handleLeaveOnlineRoom}
+            isNonLaptop={isNonLaptop}
+            isFullscreen={isFullscreen}
+            supportsFullscreen={supportsFullscreen}
+            onEnterFullscreen={() => void enterFullscreen()}
+          />
+        ) : (
+          <>
             <GameBoard
               players={players}
               currentPlayerId={activeTurnPlayer?.id ?? -1}
@@ -2372,209 +2317,77 @@ export default function App() {
               screenShake={screenShake}
               floatingDeltas={floatingDeltas}
               hitReactions={hitReactions}
+              unreadChatCount={unreadChatCount}
+              onOpenMenu={() => openMenu(unreadChatCount > 0 ? 'chat' : 'players')}
               onRollDice={handleRollDice}
               onPayJailFine={handlePayJailFine}
               onTileClick={handleTileClick}
               onCancelTrapMode={() => setPlacingTrapType(null)}
+              onThrowProp={handleThrowProp}
             />
-          </div>
 
-          <aside className="h-full min-h-0 overflow-hidden">
-            <PlayerSidebar
+            <ThrowPropsOverlay flyingThrows={flyingThrows} />
+
+            {/* Unified Menu Drawer/Modal (Perangkap, Live Chat, Pemain, Cara Main, Suara, Lobby) */}
+            <GameMenuModal
+              open={menuOpen}
+              initialTab={menuTab}
               players={players}
               currentPlayerIndex={currentPlayerIndex}
               properties={properties}
               chatMessages={chatMessages}
-              isOnlineMode={isOnlineMode}
-              localPlayerId={onlineState.localPlayerId}
-              onOpenThrowModal={() => setQuickThrowOpen(true)}
-              onOpenTrapMenu={() => openMenu('traps')}
-              onSendChat={handleSendChat}
-            />
-          </aside>
-        </div>
-
-        {/* Mobile & Tablet Edge-to-Edge Viewport Layout (< xl) */}
-        <div className="flex xl:hidden flex-col h-full min-h-0 w-full">
-          {/* Compact Player Mini-Strip (hidden on ultra-short landscape phones; accessible anytime via Menu) */}
-          <div className="shrink-0 px-2 pt-1.5 pb-1 grid grid-cols-2 sm:grid-cols-4 gap-1.5 [@media(max-height:520px)]:hidden">
-            {players.map((p, idx) => {
-              const isActive = idx === currentPlayerIndex && !p.bankrupt;
-              const cMeta =
-                CHARACTER_LIST.find((c) => c.id === p.character) ||
-                CHARACTER_LIST[0];
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => openMenu('players')}
-                  className={`rounded-xl px-2 py-1 flex items-center gap-1.5 text-left border-2 transition-all cursor-pointer min-w-0 ${
-                    p.bankrupt
-                      ? 'bg-slate-200/80 border-slate-400 opacity-60'
-                      : isActive
-                      ? 'bg-white border-[#2B2118] ring-2 ring-orange-400 shadow-[0_2px_0_#2B2118]'
-                      : 'bg-white/90 border-[#D8C7AE]'
-                  }`}
-                >
-                  <div
-                    className="w-6 h-6 rounded-full bg-amber-50 flex items-center justify-center shrink-0 overflow-hidden"
-                    style={{ border: `2px solid ${p.color}` }}
-                  >
-                    <SpriteAnimator
-                      src={cMeta.spriteUrl}
-                      alt={p.name}
-                      aspectRatio={cMeta.aspectRatio}
-                      animate={false}
-                      className="h-full"
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1 leading-tight">
-                    <div className="text-[10px] font-extrabold text-[#2B2118] truncate">
-                      {p.name}
-                      {isOnlineMode && p.id === onlineState.localPlayerId && ' ★'}
-                    </div>
-                    <div className="text-[10px] font-extrabold text-emerald-700 tabular-nums truncate">
-                      {p.bankrupt ? 'Gugur' : formatCompactRupiah(p.money)}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Center Auto-Scaled Board (holds Dice, Kocok Dadu & Status Notification) */}
-          <div className="flex-1 min-h-0 min-w-0 px-1.5 py-1 flex items-center justify-center">
-            <GameBoard
-              players={players}
-              currentPlayerId={activeTurnPlayer?.id ?? -1}
-              currentPlayer={activeTurnPlayer}
-              properties={properties}
-              trapsOnBoard={trapsOnBoard}
-              centerPot={centerPot}
-              dice={dice}
-              isRolling={isRolling}
-              isAnimatingTurn={isAnimatingTurn}
-              canRoll={canRoll}
-              doublesCount={doublesCount}
-              turnStatusText={turnStatusText}
+              unreadChatCount={unreadChatCount}
+              turnCount={turnCount}
+              roomCode={onlineState.roomCode}
               isOnlineMode={isOnlineMode}
               localPlayerId={onlineState.localPlayerId}
               isLocalTurn={isLocalTurn}
+              isAnimatingTurn={isAnimatingTurn}
+              canRoll={canRoll}
               placingTrapType={placingTrapType}
-              screenShake={screenShake}
-              floatingDeltas={floatingDeltas}
-              hitReactions={hitReactions}
-              onRollDice={handleRollDice}
-              onPayJailFine={handlePayJailFine}
-              onTileClick={handleTileClick}
-              onCancelTrapMode={() => setPlacingTrapType(null)}
-            />
-          </div>
-
-          {/* Bottom Panel: Live Chat Keluarga + Always-Active Lempar (Left) & Perangkap (Right) */}
-          <div className="shrink-0 bg-white border-t-[2.5px] border-[#2B2118] px-2.5 py-1.5 flex flex-col gap-1.5 z-30">
-            <LiveChatPanel
-              messages={chatMessages}
-              players={players}
-              currentPlayer={activeTurnPlayer}
-              isOnlineMode={isOnlineMode}
-              localPlayerId={onlineState.localPlayerId}
-              variant="mobile"
+              muted={muted}
+              isFullscreen={isFullscreen}
+              supportsFullscreen={supportsFullscreen}
+              onClose={() => setMenuOpen(false)}
+              onTabChange={(tab) => {
+                setMenuTab(tab);
+                if (tab === 'chat') {
+                  setUnreadChatCount(0);
+                }
+              }}
+              onStartPlaceTrap={handleStartPlaceTrap}
               onSendChat={handleSendChat}
+              onToggleMute={() => setMuted((m) => !m)}
+              onToggleFullscreen={() => void toggleFullscreen()}
+              onReturnToLobby={handleReturnToLobby}
             />
 
-            <div className="grid grid-cols-2 gap-2">
-              {/* "Lempar" directly to the LEFT of "Perangkap", ALWAYS enabled */}
-              <button
-                type="button"
-                disabled={players.filter((p) => !p.bankrupt).length < 2}
-                onClick={() => setQuickThrowOpen(true)}
-                aria-label="Lempar Properti"
-                className="cartoon-btn py-1.5 px-3 rounded-xl bg-amber-300 hover:bg-amber-400 disabled:bg-slate-200 disabled:text-slate-400 text-[#2B2118] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Send className="w-4 h-4 text-orange-700 shrink-0" />
-                <span>Lempar</span>
-              </button>
+            {/* Pop-up Card, Shop & Trap Reaction Modals */}
+            <CardModal
+              modal={activeModal}
+              players={players}
+              properties={properties}
+              isLocalTurn={isLocalTurn}
+              onBuyProperty={handleBuyProperty}
+              onUpgradeProperty={handleUpgradeProperty}
+              onSkipProperty={handleSkipProperty}
+              onResolveCard={handleResolveCard}
+              onBuyTrap={handleBuyTrap}
+              onCloseModal={handleCloseModal}
+            />
 
-              <button
-                type="button"
-                onClick={() => openMenu('traps')}
-                aria-label="Pasang Perangkap"
-                className="cartoon-btn py-1.5 px-3 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-800 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <ShieldAlert className="w-4 h-4 shrink-0" />
-                <span>Perangkap</span>
-                {(activeTurnPlayer?.traps.length || 0) > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] leading-none font-extrabold">
-                    {activeTurnPlayer?.traps.length}
-                  </span>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      </main>
-
-      <ThrowPropsOverlay flyingThrows={flyingThrows} />
-
-      {/* Quick Anytime Throw Modal (Sendal Jepit, Bantal Sofa, Gumpalan Kertas, Kacang Kulit) */}
-      <QuickThrowModal
-        open={quickThrowOpen}
-        players={players}
-        currentPlayer={activeTurnPlayer}
-        isOnlineMode={isOnlineMode}
-        localPlayerId={onlineState.localPlayerId}
-        onClose={() => setQuickThrowOpen(false)}
-        onThrowProp={handleThrowProp}
-      />
-
-      {/* Anytime Menu Modal (Lempar, Perangkap, Pemain, Log, Suara, Fullscreen, Lobby) */}
-      <GameMenuModal
-        open={menuOpen}
-        initialTab={menuTab}
-        players={players}
-        currentPlayerIndex={currentPlayerIndex}
-        properties={properties}
-        logs={logs}
-        isOnlineMode={isOnlineMode}
-        localPlayerId={onlineState.localPlayerId}
-        isLocalTurn={isLocalTurn}
-        isAnimatingTurn={isAnimatingTurn}
-        canRoll={canRoll}
-        placingTrapType={placingTrapType}
-        muted={muted}
-        isFullscreen={isFullscreen}
-        onClose={() => setMenuOpen(false)}
-        onStartPlaceTrap={handleStartPlaceTrap}
-        onThrowProp={handleThrowProp}
-        onToggleMute={() => setMuted((m) => !m)}
-        onToggleFullscreen={() => void toggleFullscreen()}
-        onReturnToLobby={handleReturnToLobby}
-      />
-
-      {/* Pop-up Card, Shop & Trap Reaction Modals */}
-      <CardModal
-        modal={activeModal}
-        players={players}
-        properties={properties}
-        isLocalTurn={isLocalTurn}
-        onBuyProperty={handleBuyProperty}
-        onUpgradeProperty={handleUpgradeProperty}
-        onSkipProperty={handleSkipProperty}
-        onResolveCard={handleResolveCard}
-        onBuyTrap={handleBuyTrap}
-        onCloseModal={handleCloseModal}
-      />
-
-      {/* Victory Celebration Modal */}
-      {phase === 'GAME_OVER' && (
-        <VictoryModal
-          winner={winner}
-          players={players}
-          properties={properties}
-          onPlayAgain={handleReturnToLobby}
-        />
-      )}
+            {/* Victory Celebration Modal */}
+            {phase === 'GAME_OVER' && (
+              <VictoryModal
+                winner={winner}
+                players={players}
+                properties={properties}
+                onPlayAgain={handleReturnToLobby}
+              />
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }
