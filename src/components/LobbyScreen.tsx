@@ -1,8 +1,14 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CHARACTER_LIST } from '../data/gameData';
 import { CharacterId } from '../types/game';
 import { formatRupiah } from '../utils/format';
-import { normalizeRoomCode, OnlineLobbyMember, PlayMode } from '../utils/multiplayer';
+import {
+  DiscoveredRoomInfo,
+  OnlineLobbyMember,
+  PlayMode,
+  RoomScanHandle,
+  scanActiveRooms,
+} from '../utils/multiplayer';
 import { soundEngine } from '../utils/sound';
 import { PaperCutout } from './PaperCutout';
 import {
@@ -12,13 +18,12 @@ import {
   ShieldAlert,
   Wifi,
   Smartphone,
-  Link2,
-  Check,
   LogIn,
   PlusCircle,
   Loader2,
   XCircle,
   Maximize2,
+  RefreshCw,
 } from 'lucide-react';
 
 export interface PlayerSetupConfig {
@@ -30,11 +35,13 @@ export interface PlayerSetupConfig {
 
 export interface OnlineSessionInfo {
   role: 'host' | 'client' | null;
-  roomCode: string;
+  slotId: number | null;
+  roomName: string;
   status: 'idle' | 'connecting' | 'waiting' | 'connected' | 'error';
   errorMsg?: string;
   members: OnlineLobbyMember[];
   localPlayerId: number | null;
+  assignedCharacter?: CharacterId;
 }
 
 interface LobbyScreenProps {
@@ -42,9 +49,14 @@ interface LobbyScreenProps {
   onStartLocalGame: (players: PlayerSetupConfig[], startingMoney: number) => void;
   onCreateOnlineRoom: (
     hostProfile: PlayerSetupConfig,
+    roomName: string,
     startingMoney: number
   ) => void;
-  onJoinOnlineRoom: (roomCode: string, profile: PlayerSetupConfig) => void;
+  onJoinOnlineRoom: (
+    room: DiscoveredRoomInfo,
+    profile: PlayerSetupConfig
+  ) => void;
+  onCancelJoinOnlineRoom: () => void;
   onUpdateOnlineProfile: (profile: PlayerSetupConfig) => void;
   onStartOnlineGame: () => void;
   onLeaveOnlineRoom: () => void;
@@ -71,21 +83,12 @@ const STARTING_MONEY_OPTIONS = [
   { value: 1500000 },
 ];
 
-function getInitialRoomCodeFromUrl(): string {
-  if (typeof window === 'undefined') return '';
-  try {
-    const param = new URLSearchParams(window.location.search).get('room');
-    return param ? normalizeRoomCode(param).slice(0, 4) : '';
-  } catch {
-    return '';
-  }
-}
-
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onlineState,
   onStartLocalGame,
   onCreateOnlineRoom,
   onJoinOnlineRoom,
+  onCancelJoinOnlineRoom,
   onUpdateOnlineProfile,
   onStartOnlineGame,
   onLeaveOnlineRoom,
@@ -94,26 +97,110 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   supportsFullscreen = false,
   onEnterFullscreen,
 }) => {
-  const initialRoomFromUrl = getInitialRoomCodeFromUrl();
-  const [playMode, setPlayMode] = useState<PlayMode>(
-    initialRoomFromUrl ? 'online' : 'local'
-  );
+  const [playMode, setPlayMode] = useState<PlayMode>('local');
   const [playerCount, setPlayerCount] = useState<number>(4);
   const [setups, setSetups] = useState<PlayerSetupConfig[]>(DEFAULT_SETUPS);
   const [startingMoney, setStartingMoney] = useState<number>(1000000);
 
-  // Online form state (auto-switches to Gabung Room & pre-fills code when opened via ?room=KODE)
-  const [onlineAction, setOnlineAction] = useState<'host' | 'join'>(
-    initialRoomFromUrl ? 'join' : 'host'
-  );
-  const [joinCode, setJoinCode] = useState<string>(initialRoomFromUrl);
+  // Online form & auto-discovery scanner state
+  const [onlineAction, setOnlineAction] = useState<'host' | 'join'>('host');
   const [onlineProfile, setOnlineProfile] = useState<PlayerSetupConfig>({
     name: CHARACTER_LIST[0].defaultName,
     character: CHARACTER_LIST[0].id,
     color: CHARACTER_LIST[0].color,
     colorName: CHARACTER_LIST[0].colorName,
   });
-  const [copied, setCopied] = useState<boolean>(false);
+  const [roomNameInput, setRoomNameInput] = useState<string>(
+    `Rumah ${CHARACTER_LIST[0].defaultName}`
+  );
+  const [roomNameEdited, setRoomNameEdited] = useState<boolean>(false);
+
+  const [discoveredRooms, setDiscoveredRooms] = useState<DiscoveredRoomInfo[]>(
+    []
+  );
+  const [isScanningRooms, setIsScanningRooms] = useState<boolean>(false);
+  const [hasScannedOnce, setHasScannedOnce] = useState<boolean>(false);
+  const scanHandleRef = useRef<RoomScanHandle | null>(null);
+
+  const stopRoomScan = useCallback(() => {
+    if (scanHandleRef.current) {
+      scanHandleRef.current.cancel();
+      scanHandleRef.current = null;
+    }
+    setIsScanningRooms(false);
+  }, []);
+
+  const triggerRoomScan = useCallback(() => {
+    stopRoomScan();
+    setDiscoveredRooms([]);
+    setIsScanningRooms(true);
+    const handle = scanActiveRooms((room) => {
+      setDiscoveredRooms((prev) => {
+        const next = prev.filter((r) => r.slotId !== room.slotId);
+        next.push(room);
+        return next.sort((a, b) => a.slotId - b.slotId);
+      });
+    });
+    scanHandleRef.current = handle;
+    void handle.promise.finally(() => {
+      if (scanHandleRef.current === handle) {
+        scanHandleRef.current = null;
+        setIsScanningRooms(false);
+        setHasScannedOnce(true);
+      }
+    });
+  }, [stopRoomScan]);
+
+  useEffect(() => {
+    if (
+      playMode === 'online' &&
+      onlineAction === 'join' &&
+      onlineState.role === null &&
+      onlineState.status !== 'connecting'
+    ) {
+      triggerRoomScan();
+    } else {
+      stopRoomScan();
+    }
+    return () => {
+      stopRoomScan();
+    };
+  }, [
+    onlineAction,
+    onlineState.role,
+    onlineState.status,
+    playMode,
+    stopRoomScan,
+    triggerRoomScan,
+  ]);
+
+  // Keep local profile character synced when Host resolves duplicate character on join/update
+  useEffect(() => {
+    if (onlineState.role !== 'client' || onlineState.localPlayerId === null) {
+      return;
+    }
+    const me = onlineState.members.find(
+      (m) => m.playerId === onlineState.localPlayerId
+    );
+    const targetCharId = me?.character || onlineState.assignedCharacter;
+    if (!targetCharId) return;
+    setOnlineProfile((prev) => {
+      if (prev.character === targetCharId) return prev;
+      const meta =
+        CHARACTER_LIST.find((c) => c.id === targetCharId) || CHARACTER_LIST[0];
+      return {
+        ...prev,
+        character: meta.id,
+        color: meta.color,
+        colorName: meta.colorName,
+      };
+    });
+  }, [
+    onlineState.assignedCharacter,
+    onlineState.localPlayerId,
+    onlineState.members,
+    onlineState.role,
+  ]);
 
   const updatePlayerName = (index: number, rawName: string) => {
     const clean = sanitizePlayerName(rawName);
@@ -142,6 +229,12 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     const clean = sanitizePlayerName(rawName);
     const updated = { ...onlineProfile, name: clean };
     setOnlineProfile(updated);
+    if (!roomNameEdited) {
+      const fallback =
+        CHARACTER_LIST.find((c) => c.id === updated.character)?.defaultName ||
+        'Keluarga';
+      setRoomNameInput(`Rumah ${clean.trim() || fallback}`);
+    }
     if (onlineState.status === 'waiting' || onlineState.status === 'connected') {
       onUpdateOnlineProfile(updated);
     }
@@ -175,44 +268,6 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       };
     });
     onStartLocalGame(activeSetups, startingMoney);
-  };
-
-  const handleCopyInviteLink = async () => {
-    if (!onlineState.roomCode || typeof window === 'undefined') return;
-    const inviteUrl = new URL(window.location.href);
-    inviteUrl.searchParams.set('room', onlineState.roomCode);
-    const shareText = inviteUrl.toString();
-
-    let ok = false;
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(shareText);
-        ok = true;
-      }
-    } catch {
-      ok = false;
-    }
-
-    if (!ok) {
-      try {
-        const ta = document.createElement('textarea');
-        ta.value = shareText;
-        ta.setAttribute('readonly', '');
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        ok = document.execCommand('copy');
-        document.body.removeChild(ta);
-      } catch {
-        ok = false;
-      }
-    }
-
-    if (ok) {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    }
   };
 
   const handleSwitchMode = (mode: PlayMode) => {
@@ -599,16 +654,31 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 <div className="grid grid-cols-4 gap-[0.45cqw]">
                   {CHARACTER_LIST.map((charOpt) => {
                     const selected = onlineProfile.character === charOpt.id;
+                    const takenByOther =
+                      onlineState.role !== null &&
+                      onlineState.members.some(
+                        (m) =>
+                          m.character === charOpt.id &&
+                          m.playerId !== onlineState.localPlayerId
+                      );
                     return (
                       <button
                         key={charOpt.id}
                         type="button"
+                        disabled={takenByOther}
                         onClick={() => updateOnlineCharacter(charOpt.id)}
-                        className={`flex flex-col items-center p-[0.45cqw] rounded-[0.8cqw] border-[1.5px] transition-all cursor-pointer ${
-                          selected
-                            ? 'bg-sky-100 border-[#2B2118] shadow-[0_0.25cqh_0_#2B2118]'
-                            : 'bg-white border-transparent hover:border-[#D5C3AA]'
+                        className={`flex flex-col items-center p-[0.45cqw] rounded-[0.8cqw] border-[1.5px] transition-all ${
+                          takenByOther
+                            ? 'bg-slate-100 border-transparent opacity-45 cursor-not-allowed'
+                            : selected
+                            ? 'bg-sky-100 border-[#2B2118] shadow-[0_0.25cqh_0_#2B2118] cursor-pointer'
+                            : 'bg-white border-transparent hover:border-[#D5C3AA] cursor-pointer'
                         }`}
+                        title={
+                          takenByOther
+                            ? `${charOpt.defaultName} sudah dipakai pemain lain`
+                            : charOpt.defaultName
+                        }
                       >
                         <div className="w-[3cqw] h-[3cqw] flex items-center justify-center">
                           <PaperCutout
@@ -622,7 +692,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                           className="font-bold text-[#2B2118] mt-[0.2cqh] truncate max-w-full"
                           style={{ fontSize: 'clamp(7px, 0.85cqw, 11px)' }}
                         >
-                          {charOpt.defaultName}
+                          {takenByOther ? 'Dipakai' : charOpt.defaultName}
                         </span>
                       </button>
                     );
@@ -675,10 +745,36 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   )}
 
                   {onlineAction === 'host' ? (
-                    <div className="space-y-[1.4cqh]">
+                    <div className="space-y-[1.2cqh]">
+                      <div>
+                        <label
+                          htmlFor="host-room-name"
+                          className="block font-bold text-[#5C4B3B] mb-[0.45cqh]"
+                          style={{ fontSize: 'clamp(8px, 1cqw, 13px)' }}
+                        >
+                          Nama Room
+                        </label>
+                        <input
+                          id="host-room-name"
+                          type="text"
+                          maxLength={28}
+                          value={roomNameInput}
+                          onChange={(e) => {
+                            setRoomNameEdited(true);
+                            setRoomNameInput(e.target.value);
+                          }}
+                          placeholder={`Rumah ${
+                            sanitizePlayerName(onlineProfile.name).trim() ||
+                            onlineCharMeta.defaultName
+                          }`}
+                          className="w-full px-[0.9cqw] py-[0.8cqh] rounded-[0.8cqw] border-[1.5px] border-[#2B2118] bg-[#FFFDF9] font-bold text-[#2B2118] focus:outline-none focus:ring-2 focus:ring-sky-400"
+                          style={{ fontSize: 'clamp(9px, 1.15cqw, 14px)' }}
+                        />
+                      </div>
+
                       <div>
                         <span
-                          className="block font-bold text-[#5C4B3B] mb-[0.5cqh]"
+                          className="block font-bold text-[#5C4B3B] mb-[0.45cqh]"
                           style={{ fontSize: 'clamp(8px, 1cqw, 13px)' }}
                         >
                           Modal Awal Permainan
@@ -689,7 +785,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                               key={opt.value}
                               type="button"
                               onClick={() => setStartingMoney(opt.value)}
-                              className={`flex-1 px-[0.7cqw] py-[0.6cqh] rounded-[0.6cqw] font-bold cursor-pointer tabular-nums whitespace-nowrap ${
+                              className={`flex-1 px-[0.7cqw] py-[0.55cqh] rounded-[0.6cqw] font-bold cursor-pointer tabular-nums whitespace-nowrap ${
                                 startingMoney === opt.value
                                   ? 'bg-emerald-600 text-white'
                                   : 'text-[#5C4B3B] hover:bg-emerald-100'
@@ -703,10 +799,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       </div>
 
                       <div
-                        className="p-[1cqw] rounded-[0.9cqw] bg-sky-50 border border-sky-200 text-sky-950 leading-relaxed"
-                        style={{ fontSize: 'clamp(8px, 1.05cqw, 13px)' }}
+                        className="p-[0.9cqw] rounded-[0.9cqw] bg-sky-50 border border-sky-200 text-sky-950 leading-relaxed"
+                        style={{ fontSize: 'clamp(8px, 1cqw, 12px)' }}
                       >
-                        Koneksi menggunakan <strong>PeerJS WebRTC Peer-to-Peer</strong> tanpa server tambahan. Buat room lalu bagikan <strong>Kode Room 4 karakter</strong> ke HP keluarga lain!
+                        Room kamu otomatis tampil di menu{' '}
+                        <strong>Daftar Room Aktif</strong> milik keluarga lain tanpa perlu mengetik kode!
                       </div>
 
                       <button
@@ -714,25 +811,27 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         disabled={onlineState.status === 'connecting'}
                         onClick={() => {
                           void soundEngine.unlockAndConfirm();
+                          const cleanName =
+                            sanitizePlayerName(onlineProfile.name).trim() ||
+                            onlineCharMeta.defaultName;
                           onCreateOnlineRoom(
                             {
                               ...onlineProfile,
-                              name:
-                                sanitizePlayerName(onlineProfile.name).trim() ||
-                                onlineCharMeta.defaultName,
+                              name: cleanName,
                               color: onlineCharMeta.color,
                               colorName: onlineCharMeta.colorName,
                             },
+                            roomNameInput.trim() || `Rumah ${cleanName}`,
                             startingMoney
                           );
                         }}
-                        className="cartoon-btn w-full py-[1.1cqh] px-[1.5cqw] rounded-[0.9cqw] bg-sky-600 hover:bg-sky-700 disabled:bg-slate-300 text-white font-display font-bold inline-flex items-center justify-center gap-[0.6cqw] cursor-pointer"
+                        className="cartoon-btn w-full py-[1.05cqh] px-[1.5cqw] rounded-[0.9cqw] bg-sky-600 hover:bg-sky-700 disabled:bg-slate-300 text-white font-display font-bold inline-flex items-center justify-center gap-[0.6cqw] cursor-pointer"
                         style={{ fontSize: 'clamp(10px, 1.3cqw, 17px)' }}
                       >
                         {onlineState.status === 'connecting' ? (
                           <>
                             <Loader2 className="w-[1.4cqw] h-[1.4cqw] animate-spin" />
-                            <span>Membuat Room...</span>
+                            <span>Membuka Slot Room...</span>
                           </>
                         ) : (
                           <>
@@ -743,63 +842,189 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       </button>
                     </div>
                   ) : (
-                    <div className="space-y-[1.4cqh]">
-                      <div>
-                        <label
-                          htmlFor="join-room-code"
-                          className="block font-bold text-[#5C4B3B] mb-[0.5cqh]"
+                    <div className="space-y-[1.1cqh]">
+                      {/* Header Daftar Room Aktif + Tombol Segarkan */}
+                      <div className="flex items-center justify-between gap-[0.8cqw]">
+                        <div>
+                          <div
+                            className="font-display font-bold text-[#2B2118]"
+                            style={{ fontSize: 'clamp(9px, 1.15cqw, 15px)' }}
+                          >
+                            Daftar Room Aktif
+                          </div>
+                          <div
+                            className="text-[#6B5847]"
+                            style={{ fontSize: 'clamp(7px, 0.9cqw, 11px)' }}
+                          >
+                            Klik langsung room untuk bergabung bermain.
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={
+                            isScanningRooms || onlineState.status === 'connecting'
+                          }
+                          onClick={() => {
+                            void soundEngine.unlockAndConfirm();
+                            triggerRoomScan();
+                          }}
+                          className="cartoon-btn px-[0.95cqw] py-[0.55cqh] rounded-[0.75cqw] bg-amber-100 hover:bg-amber-200 disabled:opacity-60 font-extrabold text-[#2B2118] inline-flex items-center gap-[0.4cqw] cursor-pointer shrink-0"
                           style={{ fontSize: 'clamp(8px, 1cqw, 13px)' }}
                         >
-                          Masukkan Kode Room (4 Karakter)
-                        </label>
-                        <input
-                          id="join-room-code"
-                          type="text"
-                          maxLength={4}
-                          value={joinCode}
-                          onChange={(e) =>
-                            setJoinCode(
-                              e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')
-                            )
-                          }
-                          placeholder="Contoh: K9M4"
-                          className="w-full px-[1.2cqw] py-[1cqh] rounded-[0.9cqw] border-[1.5px] border-[#2B2118] bg-[#FFFDF9] font-display font-bold tracking-[0.25em] text-center uppercase text-[#2B2118] focus:outline-none focus:ring-2 focus:ring-emerald-400"
-                          style={{ fontSize: 'clamp(12px, 1.7cqw, 22px)' }}
-                        />
+                          <RefreshCw
+                            className={`w-[1.1cqw] h-[1.1cqw] ${
+                              isScanningRooms ? 'animate-spin text-emerald-700' : ''
+                            }`}
+                          />
+                          <span>
+                            {isScanningRooms ? 'Memindai...' : 'Segarkan'}
+                          </span>
+                        </button>
                       </div>
 
-                      <button
-                        type="button"
-                        disabled={
-                          joinCode.trim().length < 4 ||
-                          onlineState.status === 'connecting'
-                        }
-                        onClick={() => {
-                          void soundEngine.unlockAndConfirm();
-                          onJoinOnlineRoom(joinCode.trim().toUpperCase(), {
-                            ...onlineProfile,
-                            name:
-                              sanitizePlayerName(onlineProfile.name).trim() ||
-                              onlineCharMeta.defaultName,
-                            color: onlineCharMeta.color,
-                            colorName: onlineCharMeta.colorName,
-                          });
-                        }}
-                        className="cartoon-btn w-full py-[1.1cqh] px-[1.5cqw] rounded-[0.9cqw] bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 text-white font-display font-bold inline-flex items-center justify-center gap-[0.6cqw] cursor-pointer disabled:cursor-not-allowed"
-                        style={{ fontSize: 'clamp(10px, 1.3cqw, 17px)' }}
-                      >
-                        {onlineState.status === 'connecting' ? (
-                          <>
-                            <Loader2 className="w-[1.4cqw] h-[1.4cqw] animate-spin" />
-                            <span>Menghubungkan ke Room...</span>
-                          </>
-                        ) : (
-                          <>
-                            <LogIn className="w-[1.4cqw] h-[1.4cqw]" />
-                            <span>Gabung Room</span>
-                          </>
-                        )}
-                      </button>
+                      {onlineState.status === 'connecting' ? (
+                        <div className="p-[1.3cqw] rounded-[1cqw] bg-emerald-50 border-[1.5px] border-emerald-500 flex items-center justify-between gap-[1cqw]">
+                          <div className="flex items-center gap-[0.8cqw] min-w-0">
+                            <Loader2 className="w-[1.6cqw] h-[1.6cqw] animate-spin text-emerald-700 shrink-0" />
+                            <div className="min-w-0">
+                              <div
+                                className="font-display font-bold text-emerald-950 truncate"
+                                style={{ fontSize: 'clamp(9px, 1.15cqw, 15px)' }}
+                              >
+                                Menghubungkan ke &ldquo;{onlineState.roomName}&rdquo;...
+                              </div>
+                              <div
+                                className="text-emerald-800"
+                                style={{ fontSize: 'clamp(7px, 0.95cqw, 12px)' }}
+                              >
+                                Menyiapkan jalur WebRTC (batas waktu 8 detik)
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={onCancelJoinOnlineRoom}
+                            className="cartoon-btn px-[1.1cqw] py-[0.65cqh] rounded-[0.75cqw] bg-white hover:bg-rose-50 text-rose-700 font-extrabold cursor-pointer shrink-0"
+                            style={{ fontSize: 'clamp(8px, 1.05cqw, 13px)' }}
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="max-h-[27cqh] overflow-y-auto space-y-[0.75cqh] pr-[0.2cqw]">
+                          {isScanningRooms && discoveredRooms.length === 0 ? (
+                            <div className="py-[3.5cqh] px-[1.2cqw] rounded-[1cqw] bg-[#FFF8EB] border border-[#EADBC4] flex flex-col items-center justify-center gap-[0.8cqh] text-center">
+                              <Loader2 className="w-[2cqw] h-[2cqw] animate-spin text-emerald-600" />
+                              <span
+                                className="font-bold text-[#5C4B3B]"
+                                style={{ fontSize: 'clamp(8px, 1.05cqw, 13px)' }}
+                              >
+                                Mencari room keluarga aktif di jaringan...
+                              </span>
+                            </div>
+                          ) : discoveredRooms.length === 0 && hasScannedOnce ? (
+                            <div className="py-[3cqh] px-[1.2cqw] rounded-[1cqw] bg-[#FFF8EB] border border-dashed border-[#D5C3AA] text-center space-y-[0.6cqh]">
+                              <div
+                                className="font-display font-bold text-[#2B2118]"
+                                style={{ fontSize: 'clamp(9px, 1.15cqw, 14px)' }}
+                              >
+                                Belum ada room aktif yang ditemukan
+                              </div>
+                              <p
+                                className="text-[#6B5847]"
+                                style={{ fontSize: 'clamp(8px, 0.95cqw, 12px)' }}
+                              >
+                                Pastikan salah satu pemain sudah menekan &ldquo;Buat Room (Host)&rdquo;, lalu tekan <strong>Segarkan</strong>.
+                              </p>
+                            </div>
+                          ) : (
+                            discoveredRooms.map((room) => {
+                              const isFull = room.playerCount >= room.maxPlayers;
+                              const disabled = isFull || room.isPlaying;
+                              return (
+                                <div
+                                  key={room.slotId}
+                                  className="flex items-center justify-between gap-[1cqw] px-[1.1cqw] py-[0.85cqh] rounded-[0.95cqw] border-[1.5px] border-[#2B2118] bg-[#FFFDF8] shadow-[0_0.25cqh_0_#2B2118]"
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-[0.5cqw]">
+                                      <span
+                                        className="font-display font-bold text-[#2B2118] truncate"
+                                        style={{
+                                          fontSize: 'clamp(9px, 1.2cqw, 15px)',
+                                        }}
+                                      >
+                                        {room.roomName}
+                                      </span>
+                                      <span
+                                        className="px-[0.45cqw] py-[0.1cqh] rounded-[0.4cqw] bg-sky-100 text-sky-800 font-extrabold shrink-0"
+                                        style={{
+                                          fontSize: 'clamp(7px, 0.85cqw, 11px)',
+                                        }}
+                                      >
+                                        Slot #{room.slotId}
+                                      </span>
+                                      {room.isPlaying && (
+                                        <span
+                                          className="px-[0.45cqw] py-[0.1cqh] rounded-[0.4cqw] bg-amber-100 text-amber-800 font-extrabold shrink-0"
+                                          style={{
+                                            fontSize: 'clamp(7px, 0.85cqw, 11px)',
+                                          }}
+                                        >
+                                          Sedang Main
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div
+                                      className="text-[#6B5847] font-semibold mt-[0.15cqh] flex items-center gap-[0.7cqw]"
+                                      style={{
+                                        fontSize: 'clamp(7px, 0.95cqw, 12px)',
+                                      }}
+                                    >
+                                      <span>Host: {room.hostName}</span>
+                                      <span>·</span>
+                                      <span className="font-extrabold text-emerald-700">
+                                        {room.playerCount}/{room.maxPlayers} Pemain
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    disabled={disabled}
+                                    onClick={() => {
+                                      void soundEngine.unlockAndConfirm();
+                                      stopRoomScan();
+                                      onJoinOnlineRoom(room, {
+                                        ...onlineProfile,
+                                        name:
+                                          sanitizePlayerName(
+                                            onlineProfile.name
+                                          ).trim() || onlineCharMeta.defaultName,
+                                        color: onlineCharMeta.color,
+                                        colorName: onlineCharMeta.colorName,
+                                      });
+                                    }}
+                                    className="cartoon-btn px-[1.2cqw] py-[0.65cqh] rounded-[0.75cqw] bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 text-white font-display font-bold inline-flex items-center gap-[0.4cqw] cursor-pointer disabled:cursor-not-allowed shrink-0"
+                                    style={{
+                                      fontSize: 'clamp(8px, 1.05cqw, 13px)',
+                                    }}
+                                  >
+                                    <LogIn className="w-[1.1cqw] h-[1.1cqw]" />
+                                    <span>
+                                      {room.isPlaying
+                                        ? 'Main'
+                                        : isFull
+                                        ? 'Penuh'
+                                        : 'Gabung'}
+                                    </span>
+                                  </button>
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
                 </>
@@ -824,8 +1049,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         )}
                         <span>
                           {onlineState.status === 'connecting'
-                            ? 'Menyiapkan Room...'
-                            : 'Room Siap! Bagikan Kode'}
+                            ? 'Membuka Slot Room...'
+                            : 'Room Aktif! Terlihat di Daftar Room'}
                         </span>
                       </span>
                       <span
@@ -837,40 +1062,27 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between gap-[1cqw] bg-[#FFF4E0] border-[1.5px] border-[#2B2118] rounded-[1cqw] px-[1.4cqw] py-[1cqh]">
-                    <div>
+                  <div className="flex items-center justify-between gap-[1cqw] bg-[#FFF4E0] border-[1.5px] border-[#2B2118] rounded-[1cqw] px-[1.4cqw] py-[0.95cqh]">
+                    <div className="min-w-0">
                       <div
                         className="font-bold uppercase tracking-wider text-[#6B5847]"
                         style={{ fontSize: 'clamp(7px, 0.9cqw, 11px)' }}
                       >
-                        Kode Room Online
+                        Room Online · Slot #{onlineState.slotId ?? '-'}
                       </div>
                       <div
-                        className="font-display font-bold tracking-[0.2em] text-sky-700"
-                        style={{ fontSize: 'clamp(15px, 2.2cqw, 30px)' }}
+                        className="font-display font-bold text-sky-700 truncate"
+                        style={{ fontSize: 'clamp(13px, 1.8cqw, 24px)' }}
                       >
-                        {onlineState.roomCode}
+                        {onlineState.roomName}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      disabled={onlineState.status === 'connecting'}
-                      onClick={handleCopyInviteLink}
-                      className="cartoon-btn px-[1.1cqw] py-[0.7cqh] rounded-[0.8cqw] bg-white hover:bg-amber-50 disabled:opacity-50 font-extrabold inline-flex items-center gap-[0.4cqw] cursor-pointer whitespace-nowrap"
+                    <span
+                      className="px-[0.9cqw] py-[0.45cqh] rounded-[0.7cqw] bg-white border border-[#2B2118] font-extrabold text-emerald-700 shrink-0"
                       style={{ fontSize: 'clamp(8px, 1.05cqw, 13px)' }}
                     >
-                      {copied ? (
-                        <>
-                          <Check className="w-[1.2cqw] h-[1.2cqw] text-emerald-600" />
-                          <span>Link Tersalin!</span>
-                        </>
-                      ) : (
-                        <>
-                          <Link2 className="w-[1.2cqw] h-[1.2cqw] text-sky-700" />
-                          <span>Salin Kode / Link</span>
-                        </>
-                      )}
-                    </button>
+                      {onlineState.members.length}/4 Pemain
+                    </span>
                   </div>
 
                   <div>

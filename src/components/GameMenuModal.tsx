@@ -112,7 +112,7 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                   <span>·</span>
                   <span className="inline-flex items-center gap-[0.3cqw] text-sky-700">
                     <Wifi className="w-[1.1cqw] h-[1.1cqw]" />
-                    Room {roomCode}
+                    {roomCode}
                   </span>
                 </>
               )}

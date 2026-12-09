@@ -14,6 +14,13 @@ import {
 
 export type PlayMode = 'local' | 'online';
 
+export const ROOM_SLOT_COUNT = 10;
+export const ROOM_SLOT_IDS: number[] = Array.from(
+  { length: ROOM_SLOT_COUNT },
+  (_, idx) => idx + 1
+);
+const PEER_SLOT_PREFIX = 'monopoli-keluarga-slot-';
+
 export interface OnlineLobbyMember {
   peerId: string;
   playerId: number;
@@ -22,6 +29,16 @@ export interface OnlineLobbyMember {
   color: string;
   colorName: string;
   isHost: boolean;
+}
+
+export interface DiscoveredRoomInfo {
+  slotId: number;
+  peerId: string;
+  roomName: string;
+  hostName: string;
+  playerCount: number;
+  maxPlayers: number;
+  isPlaying: boolean;
 }
 
 export interface SyncedGameState {
@@ -93,12 +110,16 @@ export type ClientActionPayload =
     };
 
 export type PeerPacket =
+  | { type: 'PING_INFO' }
+  | { type: 'ROOM_INFO'; info: DiscoveredRoomInfo }
   | {
       type: 'JOIN_REQUEST';
-      name: string;
-      character: CharacterId;
-      color: string;
-      colorName: string;
+      player: {
+        name: string;
+        character: CharacterId;
+        color?: string;
+        colorName?: string;
+      };
     }
   | {
       type: 'UPDATE_PROFILE';
@@ -107,11 +128,19 @@ export type PeerPacket =
       color: string;
       colorName: string;
     }
-  | { type: 'JOIN_ACCEPTED'; assignedPlayerId: number }
+  | {
+      type: 'JOIN_ACCEPTED';
+      assignedPlayerId: number;
+      assignedCharacter: CharacterId;
+      slotId: number;
+      roomName: string;
+      players: OnlineLobbyMember[];
+    }
   | { type: 'JOIN_REJECTED'; reason: string }
   | {
       type: 'LOBBY_SYNC';
-      roomCode: string;
+      slotId: number;
+      roomName: string;
       startingMoney: number;
       members: OnlineLobbyMember[];
     }
@@ -122,19 +151,8 @@ export type PeerPacket =
   | { type: 'PING'; ts: number }
   | { type: 'PONG'; ts: number };
 
-const PEER_PREFIX = 'monopoli-keluarga-';
-const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-
-export function normalizeRoomCode(raw: string): string {
-  return raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-}
-
-export function generateRoomCode(length = 4): string {
-  let out = '';
-  for (let i = 0; i < length; i++) {
-    out += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
-  }
-  return out;
+export function getSlotPeerId(slotId: number): string {
+  return `${PEER_SLOT_PREFIX}${slotId}`;
 }
 
 export function createPeerInstance(peerId?: string): Peer {
@@ -144,20 +162,195 @@ export function createPeerInstance(peerId?: string): Peer {
       iceServers: [
         { urls: 'stun:stun.l.google.com:19302' },
         { urls: 'stun:stun1.l.google.com:19302' },
-        { urls: 'stun:stun2.l.google.com:19302' },
         { urls: 'stun:global.stun.twilio.com:3478' },
+        {
+          urls: 'turn:openrelay.metered.ca:80',
+          username: 'openrelayproject',
+          credential: 'openrelayproject',
+        },
+        {
+          urls: 'turn:openrelay.metered.ca:443',
+          username: 'openrelayproject',
+          credential: 'openrelayproject',
+        },
       ],
     },
   };
   return peerId ? new Peer(peerId, options) : new Peer(options);
 }
 
-export function getHostPeerId(roomCode: string): string {
-  return `${PEER_PREFIX}${normalizeRoomCode(roomCode)}`;
-}
-
 export function safeSend(conn: DataConnection, packet: PeerPacket): void {
   if (conn && conn.open) {
     conn.send(packet);
   }
+}
+
+export interface RoomScanHandle {
+  promise: Promise<DiscoveredRoomInfo[]>;
+  cancel: () => void;
+}
+
+/**
+ * Probes slot-1 .. slot-10 in parallel using a single ephemeral PeerJS client.
+ * Calls onRoomFound as soon as each active host replies to PING_INFO,
+ * and cleans up all probe connections & Peer sockets automatically.
+ */
+export function scanActiveRooms(
+  onRoomFound?: (room: DiscoveredRoomInfo) => void
+): RoomScanHandle {
+  let cancelled = false;
+  let scannerPeer: Peer | null = null;
+  let globalTimer: number | null = null;
+  const openConns: DataConnection[] = [];
+  const slotTimers: number[] = [];
+
+  const cleanupScanner = () => {
+    if (globalTimer !== null) {
+      window.clearTimeout(globalTimer);
+      globalTimer = null;
+    }
+    slotTimers.forEach((t) => window.clearTimeout(t));
+    slotTimers.length = 0;
+    openConns.forEach((c) => {
+      try {
+        c.close();
+      } catch {
+        // ignore
+      }
+    });
+    openConns.length = 0;
+    if (scannerPeer) {
+      try {
+        scannerPeer.destroy();
+      } catch {
+        // ignore
+      }
+      scannerPeer = null;
+    }
+  };
+
+  const promise = new Promise<DiscoveredRoomInfo[]>((resolve) => {
+    const foundMap = new Map<number, DiscoveredRoomInfo>();
+    const slotResolvers = new Map<number, () => void>();
+    let finished = false;
+
+    const finishAll = () => {
+      if (finished) return;
+      finished = true;
+      cleanupScanner();
+      const sorted = Array.from(foundMap.values()).sort(
+        (a, b) => a.slotId - b.slotId
+      );
+      resolve(sorted);
+    };
+
+    try {
+      const peer = createPeerInstance();
+      scannerPeer = peer;
+
+      globalTimer = window.setTimeout(() => {
+        finishAll();
+      }, 4500);
+
+      peer.on('error', (err) => {
+        if (cancelled || finished) return;
+        const msg = String(err?.message || '');
+        const match = msg.match(/monopoli-keluarga-slot-(\d+)/);
+        if (match) {
+          const failedSlot = parseInt(match[1], 10);
+          slotResolvers.get(failedSlot)?.();
+          return;
+        }
+        if (err?.type !== 'peer-unavailable') {
+          finishAll();
+        }
+      });
+
+      peer.on('open', () => {
+        if (cancelled || finished) {
+          finishAll();
+          return;
+        }
+
+        const probes = ROOM_SLOT_IDS.map(
+          (slotId) =>
+            new Promise<void>((slotDone) => {
+              let settled = false;
+              const settle = () => {
+                if (settled) return;
+                settled = true;
+                slotResolvers.delete(slotId);
+                slotDone();
+              };
+              slotResolvers.set(slotId, settle);
+
+              const slotTimer = window.setTimeout(() => {
+                settle();
+              }, 3400);
+              slotTimers.push(slotTimer);
+
+              try {
+                const conn = peer.connect(getSlotPeerId(slotId), {
+                  reliable: true,
+                });
+                openConns.push(conn);
+
+                conn.on('open', () => {
+                  if (cancelled || settled) {
+                    try {
+                      conn.close();
+                    } catch {
+                      // ignore
+                    }
+                    settle();
+                    return;
+                  }
+                  safeSend(conn, { type: 'PING_INFO' });
+                });
+
+                conn.on('data', (raw) => {
+                  const packet = raw as PeerPacket;
+                  if (
+                    packet &&
+                    typeof packet === 'object' &&
+                    packet.type === 'ROOM_INFO' &&
+                    packet.info
+                  ) {
+                    foundMap.set(packet.info.slotId, packet.info);
+                    if (!cancelled) {
+                      onRoomFound?.(packet.info);
+                    }
+                    try {
+                      conn.close();
+                    } catch {
+                      // ignore
+                    }
+                    settle();
+                  }
+                });
+
+                conn.on('close', () => settle());
+                conn.on('error', () => settle());
+              } catch {
+                settle();
+              }
+            })
+        );
+
+        void Promise.all(probes).then(() => {
+          finishAll();
+        });
+      });
+    } catch {
+      finishAll();
+    }
+  });
+
+  return {
+    promise,
+    cancel: () => {
+      cancelled = true;
+      cleanupScanner();
+    },
+  };
 }

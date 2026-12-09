@@ -31,11 +31,11 @@ import { soundEngine } from './utils/sound';
 import {
   ClientActionPayload,
   createPeerInstance,
-  generateRoomCode,
-  getHostPeerId,
-  normalizeRoomCode,
+  DiscoveredRoomInfo,
+  getSlotPeerId,
   OnlineLobbyMember,
   PeerPacket,
+  ROOM_SLOT_COUNT,
   safeSend,
   SyncedGameEvent,
   SyncedGameState,
@@ -105,7 +105,8 @@ function supportsFullscreenApi(): boolean {
 
 const INITIAL_ONLINE_STATE: OnlineSessionInfo = {
   role: null,
-  roomCode: '',
+  slotId: null,
+  roomName: '',
   status: 'idle',
   members: [],
   localPlayerId: null,
@@ -180,6 +181,8 @@ export default function App() {
   const clientConnRef = useRef<DataConnection | null>(null);
   const onlineStartingMoneyRef = useRef<number>(1000000);
   const onlineMembersRef = useRef<OnlineLobbyMember[]>([]);
+  const activeSlotIdRef = useRef<number | null>(null);
+  const activeRoomNameRef = useRef<string>('');
   const heartbeatIntervalRef = useRef<number | null>(null);
   const joinTimeoutRef = useRef<number | null>(null);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
@@ -423,6 +426,8 @@ export default function App() {
     }
 
     onlineMembersRef.current = [];
+    activeSlotIdRef.current = null;
+    activeRoomNameRef.current = '';
     setOnlineState(INITIAL_ONLINE_STATE);
     void releaseWakeLock();
   }, [releaseWakeLock]);
@@ -1836,37 +1841,72 @@ export default function App() {
   processClientActionRef.current = processClientAction;
 
   // === PEERJS ONLINE ROOM HOST & CLIENT SETUP ===
-  const broadcastLobbyMembers = useCallback((roomCode: string) => {
-    const members = onlineMembersRef.current;
-    setOnlineState((prev) => ({
-      ...prev,
-      members: [...members],
-    }));
-    hostConnectionsRef.current.forEach((conn) => {
-      safeSend(conn, {
-        type: 'LOBBY_SYNC',
-        roomCode,
-        startingMoney: onlineStartingMoneyRef.current,
-        members,
+  const broadcastLobbyMembers = useCallback(
+    (slotId: number, roomName: string) => {
+      const members = onlineMembersRef.current;
+      setOnlineState((prev) => ({
+        ...prev,
+        slotId,
+        roomName,
+        members: [...members],
+      }));
+      hostConnectionsRef.current.forEach((conn) => {
+        safeSend(conn, {
+          type: 'LOBBY_SYNC',
+          slotId,
+          roomName,
+          startingMoney: onlineStartingMoneyRef.current,
+          members,
+        });
       });
-    });
-  }, []);
+    },
+    []
+  );
 
   const handleCreateOnlineRoom = useCallback(
-    (hostProfile: PlayerSetupConfig, startingMoney: number) => {
+    (
+      hostProfile: PlayerSetupConfig,
+      roomNameInput: string,
+      startingMoney: number
+    ) => {
       if (detectNonLaptopDevice()) {
         void enterFullscreen();
       }
       cleanupPeer();
       onlineStartingMoneyRef.current = startingMoney;
 
-      const attemptCreate = (triesLeft: number) => {
-        const roomCode = generateRoomCode(4);
-        const hostPeerId = getHostPeerId(roomCode);
+      const cleanHostName =
+        sanitizePlayerName(hostProfile.name).trim() ||
+        CHARACTER_LIST.find((c) => c.id === hostProfile.character)?.defaultName ||
+        'Host';
+      const cleanRoomName =
+        roomNameInput.trim().slice(0, 28) || `Rumah ${cleanHostName}`;
+
+      activeRoomNameRef.current = cleanRoomName;
+
+      const attemptSlot = (slotId: number) => {
+        if (slotId > ROOM_SLOT_COUNT) {
+          cleanupPeer();
+          setOnlineState({
+            role: null,
+            slotId: null,
+            roomName: '',
+            status: 'error',
+            errorMsg:
+              'Semua 10 slot room aktif sedang penuh. Tunggu sebentar atau coba segarkan lagi.',
+            members: [],
+            localPlayerId: null,
+          });
+          return;
+        }
+
+        const hostPeerId = getSlotPeerId(slotId);
+        activeSlotIdRef.current = slotId;
+
         const initialHostMember: OnlineLobbyMember = {
           peerId: hostPeerId,
           playerId: 1,
-          name: hostProfile.name,
+          name: cleanHostName,
           character: hostProfile.character,
           color: hostProfile.color,
           colorName: hostProfile.colorName,
@@ -1875,7 +1915,8 @@ export default function App() {
         onlineMembersRef.current = [initialHostMember];
         setOnlineState({
           role: 'host',
-          roomCode,
+          slotId,
+          roomName: cleanRoomName,
           status: 'connecting',
           members: [initialHostMember],
           localPlayerId: 1,
@@ -1897,7 +1938,8 @@ export default function App() {
           setOnlineState((prev) => ({
             ...prev,
             role: 'host',
-            roomCode,
+            slotId,
+            roomName: cleanRoomName,
             status: 'waiting',
             members: [...onlineMembersRef.current],
             localPlayerId: 1,
@@ -1940,6 +1982,23 @@ export default function App() {
               return;
             }
 
+            if (packet.type === 'PING_INFO') {
+              const hostMember = onlineMembersRef.current.find((m) => m.isHost);
+              safeSend(conn, {
+                type: 'ROOM_INFO',
+                info: {
+                  slotId,
+                  peerId: hostPeerId,
+                  roomName: activeRoomNameRef.current || cleanRoomName,
+                  hostName: hostMember?.name || cleanHostName,
+                  playerCount: onlineMembersRef.current.length,
+                  maxPlayers: 4,
+                  isPlaying: phaseRef.current !== 'LOBBY',
+                },
+              });
+              return;
+            }
+
             if (packet.type === 'JOIN_REQUEST') {
               if (phaseRef.current !== 'LOBBY') {
                 safeSend(conn, {
@@ -1956,49 +2015,87 @@ export default function App() {
                 return;
               }
 
+              const reqPlayer = packet.player;
               const nextId =
                 Math.max(0, ...onlineMembersRef.current.map((m) => m.playerId)) +
                 1;
-              const charMeta =
-                CHARACTER_LIST.find((c) => c.id === packet.character) ||
+
+              // Auto-assign an available character if requested character is already taken
+              const usedCharacters = new Set(
+                onlineMembersRef.current.map((m) => m.character)
+              );
+              let chosenMeta =
+                CHARACTER_LIST.find((c) => c.id === reqPlayer?.character) ||
                 CHARACTER_LIST[0];
+              if (usedCharacters.has(chosenMeta.id)) {
+                chosenMeta =
+                  CHARACTER_LIST.find((c) => !usedCharacters.has(c.id)) ||
+                  chosenMeta;
+              }
+
               const cleanName =
-                sanitizePlayerName(packet.name || '').trim() ||
-                charMeta.defaultName;
+                sanitizePlayerName(reqPlayer?.name || '').trim() ||
+                chosenMeta.defaultName;
+
               const newMember: OnlineLobbyMember = {
                 peerId: conn.peer,
                 playerId: nextId,
                 name: cleanName,
-                character: charMeta.id,
-                color: charMeta.color,
-                colorName: charMeta.colorName,
+                character: chosenMeta.id,
+                color: chosenMeta.color,
+                colorName: chosenMeta.colorName,
                 isHost: false,
               };
+
               hostConnectionsRef.current.set(conn.peer, conn);
-              onlineMembersRef.current = [...onlineMembersRef.current, newMember];
+              onlineMembersRef.current = [
+                ...onlineMembersRef.current,
+                newMember,
+              ];
+
               safeSend(conn, {
                 type: 'JOIN_ACCEPTED',
                 assignedPlayerId: nextId,
+                assignedCharacter: chosenMeta.id,
+                slotId,
+                roomName: activeRoomNameRef.current || cleanRoomName,
+                players: [...onlineMembersRef.current],
               });
-              broadcastLobbyMembers(roomCode);
+              broadcastLobbyMembers(
+                slotId,
+                activeRoomNameRef.current || cleanRoomName
+              );
             } else if (packet.type === 'UPDATE_PROFILE') {
-              const charMeta =
+              const requestedCharMeta =
                 CHARACTER_LIST.find((c) => c.id === packet.character) ||
                 CHARACTER_LIST[0];
-              onlineMembersRef.current = onlineMembersRef.current.map((m) =>
-                m.peerId === conn.peer
-                  ? {
-                      ...m,
-                      name:
-                        sanitizePlayerName(packet.name || '').trim() ||
-                        charMeta.defaultName,
-                      character: charMeta.id,
-                      color: charMeta.color,
-                      colorName: charMeta.colorName,
-                    }
-                  : m
+              const usedByOthers = new Set(
+                onlineMembersRef.current
+                  .filter((m) => m.peerId !== conn.peer)
+                  .map((m) => m.character)
               );
-              broadcastLobbyMembers(roomCode);
+
+              onlineMembersRef.current = onlineMembersRef.current.map((m) => {
+                if (m.peerId !== conn.peer) return m;
+                const charTaken = usedByOthers.has(requestedCharMeta.id);
+                const finalMeta = charTaken
+                  ? CHARACTER_LIST.find((c) => c.id === m.character) ||
+                    requestedCharMeta
+                  : requestedCharMeta;
+                return {
+                  ...m,
+                  name:
+                    sanitizePlayerName(packet.name || '').trim() ||
+                    finalMeta.defaultName,
+                  character: finalMeta.id,
+                  color: finalMeta.color,
+                  colorName: finalMeta.colorName,
+                };
+              });
+              broadcastLobbyMembers(
+                slotId,
+                activeRoomNameRef.current || cleanRoomName
+              );
             } else if (packet.type === 'CLIENT_ACTION') {
               const sender = onlineMembersRef.current.find(
                 (m) => m.peerId === conn.peer
@@ -2010,31 +2107,44 @@ export default function App() {
           });
 
           conn.on('close', () => {
+            // Ignore ephemeral scanner connections that only sent PING_INFO
             const leaving = onlineMembersRef.current.find(
               (m) => m.peerId === conn.peer
             );
             hostConnectionsRef.current.delete(conn.peer);
+            if (!leaving) return;
+
             if (phaseRef.current === 'LOBBY') {
               onlineMembersRef.current = onlineMembersRef.current.filter(
                 (m) => m.peerId !== conn.peer
               );
-              broadcastLobbyMembers(roomCode);
-            } else if (leaving) {
+              broadcastLobbyMembers(
+                slotId,
+                activeRoomNameRef.current || cleanRoomName
+              );
+            } else {
               addLog(`${leaving.name} terputus dari room online.`, 'bad');
             }
           });
         });
 
         peer.on('error', (err) => {
-          if (err.type === 'unavailable-id' && triesLeft > 0) {
-            peer.destroy();
-            attemptCreate(triesLeft - 1);
+          if (peerRef.current !== peer) return;
+          if (err.type === 'unavailable-id') {
+            try {
+              peer.destroy();
+            } catch {
+              // ignore
+            }
+            peerRef.current = null;
+            attemptSlot(slotId + 1);
             return;
           }
           cleanupPeer();
           setOnlineState({
             role: null,
-            roomCode: '',
+            slotId: null,
+            roomName: '',
             status: 'error',
             errorMsg:
               'Gagal membuat room koneksi PeerJS. Pastikan internet aktif lalu coba lagi.',
@@ -2044,33 +2154,30 @@ export default function App() {
         });
       };
 
-      attemptCreate(3);
+      attemptSlot(1);
     },
     [addLog, broadcastLobbyMembers, cleanupPeer, enterFullscreen]
   );
 
+  const handleCancelJoinOnlineRoom = useCallback(() => {
+    cleanupPeer();
+    setOnlineState(INITIAL_ONLINE_STATE);
+  }, [cleanupPeer]);
+
   const handleJoinOnlineRoom = useCallback(
-    (roomCodeInput: string, profile: PlayerSetupConfig) => {
+    (room: DiscoveredRoomInfo, profile: PlayerSetupConfig) => {
       if (detectNonLaptopDevice()) {
         void enterFullscreen();
       }
       cleanupPeer();
-      const code = normalizeRoomCode(roomCodeInput);
-      if (code.length < 4) {
-        setOnlineState({
-          role: null,
-          roomCode: '',
-          status: 'error',
-          errorMsg: 'Kode room harus terdiri dari 4 huruf/angka.',
-          members: [],
-          localPlayerId: null,
-        });
-        return;
-      }
+
+      activeSlotIdRef.current = room.slotId;
+      activeRoomNameRef.current = room.roomName;
 
       setOnlineState({
         role: null,
-        roomCode: code,
+        slotId: room.slotId,
+        roomName: room.roomName,
         status: 'connecting',
         members: [],
         localPlayerId: null,
@@ -2078,6 +2185,22 @@ export default function App() {
 
       const peer = createPeerInstance();
       peerRef.current = peer;
+      let joinedConfirmed = false;
+
+      joinTimeoutRef.current = window.setTimeout(() => {
+        if (!joinedConfirmed && peerRef.current === peer) {
+          cleanupPeer();
+          setOnlineState({
+            role: null,
+            slotId: null,
+            roomName: '',
+            status: 'error',
+            errorMsg: `Koneksi ke "${room.roomName}" melebihi batas waktu (8 detik). Silakan coba segarkan daftar room.`,
+            members: [],
+            localPlayerId: null,
+          });
+        }
+      }, 8000);
 
       peer.on('disconnected', () => {
         if (peerRef.current !== peer || peer.destroyed) return;
@@ -2090,34 +2213,19 @@ export default function App() {
 
       peer.on('open', () => {
         if (peerRef.current !== peer) return;
-        const conn = peer.connect(getHostPeerId(code), { reliable: true });
+        const conn = peer.connect(room.peerId, { reliable: true });
         clientConnRef.current = conn;
 
-        joinTimeoutRef.current = window.setTimeout(() => {
-          if (!conn.open) {
-            cleanupPeer();
-            setOnlineState({
-              role: null,
-              roomCode: '',
-              status: 'error',
-              errorMsg: `Room "${code}" tidak ditemukan atau Host belum siap.`,
-              members: [],
-              localPlayerId: null,
-            });
-          }
-        }, 14000);
-
         conn.on('open', () => {
-          if (joinTimeoutRef.current !== null) {
-            window.clearTimeout(joinTimeoutRef.current);
-            joinTimeoutRef.current = null;
-          }
+          if (peerRef.current !== peer) return;
           safeSend(conn, {
             type: 'JOIN_REQUEST',
-            name: profile.name,
-            character: profile.character,
-            color: profile.color,
-            colorName: profile.colorName,
+            player: {
+              name: profile.name,
+              character: profile.character,
+              color: profile.color,
+              colorName: profile.colorName,
+            },
           });
 
           if (heartbeatIntervalRef.current !== null) {
@@ -2143,18 +2251,27 @@ export default function App() {
           }
 
           if (packet.type === 'JOIN_ACCEPTED') {
-            setOnlineState((prev) => ({
-              ...prev,
+            joinedConfirmed = true;
+            if (joinTimeoutRef.current !== null) {
+              window.clearTimeout(joinTimeoutRef.current);
+              joinTimeoutRef.current = null;
+            }
+            setOnlineState({
               role: 'client',
-              roomCode: code,
+              slotId: packet.slotId,
+              roomName: packet.roomName,
               status: 'waiting',
+              members: packet.players,
               localPlayerId: packet.assignedPlayerId,
-            }));
+              assignedCharacter: packet.assignedCharacter,
+            });
           } else if (packet.type === 'JOIN_REJECTED') {
+            joinedConfirmed = true;
             cleanupPeer();
             setOnlineState({
               role: null,
-              roomCode: '',
+              slotId: null,
+              roomName: '',
               status: 'error',
               errorMsg: packet.reason,
               members: [],
@@ -2164,7 +2281,8 @@ export default function App() {
             setOnlineState((prev) => ({
               ...prev,
               role: 'client',
-              roomCode: packet.roomCode,
+              slotId: packet.slotId,
+              roomName: packet.roomName,
               status: 'waiting',
               members: packet.members,
             }));
@@ -2240,12 +2358,14 @@ export default function App() {
         });
 
         conn.on('close', () => {
+          if (peerRef.current !== peer) return;
           soundEngine.startBacksound();
           cleanupPeer();
           setPhase('LOBBY');
           setOnlineState({
             role: null,
-            roomCode: '',
+            slotId: null,
+            roomName: '',
             status: 'error',
             errorMsg: 'Koneksi ke Host terputus.',
             members: [],
@@ -2255,12 +2375,14 @@ export default function App() {
       });
 
       peer.on('error', () => {
+        if (peerRef.current !== peer) return;
         cleanupPeer();
         setOnlineState({
           role: null,
-          roomCode: '',
+          slotId: null,
+          roomName: '',
           status: 'error',
-          errorMsg: `Room "${code}" tidak ditemukan atau Host belum siap.`,
+          errorMsg: `Room "${room.roomName}" tidak dapat dijangkau atau Host sudah keluar.`,
           members: [],
           localPlayerId: null,
         });
@@ -2276,30 +2398,50 @@ export default function App() {
     ]
   );
 
-  const handleUpdateOnlineProfile = useCallback((profile: PlayerSetupConfig) => {
-    if (onlineStateRef.current.role === 'host') {
-      onlineMembersRef.current = onlineMembersRef.current.map((m) =>
-        m.isHost
-          ? {
-              ...m,
-              name: profile.name.trim() || 'Host',
-              character: profile.character,
-              color: profile.color,
-              colorName: profile.colorName,
-            }
-          : m
-      );
-      broadcastLobbyMembers(onlineStateRef.current.roomCode);
-    } else if (onlineStateRef.current.role === 'client' && clientConnRef.current) {
-      safeSend(clientConnRef.current, {
-        type: 'UPDATE_PROFILE',
-        name: profile.name.trim() || 'Pemain',
-        character: profile.character,
-        color: profile.color,
-        colorName: profile.colorName,
-      });
-    }
-  }, [broadcastLobbyMembers]);
+  const handleUpdateOnlineProfile = useCallback(
+    (profile: PlayerSetupConfig) => {
+      if (onlineStateRef.current.role === 'host') {
+        const requestedMeta =
+          CHARACTER_LIST.find((c) => c.id === profile.character) ||
+          CHARACTER_LIST[0];
+        const usedByOthers = new Set(
+          onlineMembersRef.current
+            .filter((m) => !m.isHost)
+            .map((m) => m.character)
+        );
+        onlineMembersRef.current = onlineMembersRef.current.map((m) => {
+          if (!m.isHost) return m;
+          const charTaken = usedByOthers.has(requestedMeta.id);
+          const finalMeta = charTaken
+            ? CHARACTER_LIST.find((c) => c.id === m.character) || requestedMeta
+            : requestedMeta;
+          return {
+            ...m,
+            name: profile.name.trim() || finalMeta.defaultName,
+            character: finalMeta.id,
+            color: finalMeta.color,
+            colorName: finalMeta.colorName,
+          };
+        });
+        broadcastLobbyMembers(
+          activeSlotIdRef.current ?? onlineStateRef.current.slotId ?? 1,
+          activeRoomNameRef.current || onlineStateRef.current.roomName
+        );
+      } else if (
+        onlineStateRef.current.role === 'client' &&
+        clientConnRef.current
+      ) {
+        safeSend(clientConnRef.current, {
+          type: 'UPDATE_PROFILE',
+          name: profile.name.trim() || 'Pemain',
+          character: profile.character,
+          color: profile.color,
+          colorName: profile.colorName,
+        });
+      }
+    },
+    [broadcastLobbyMembers]
+  );
 
   const handleStartOnlineGame = useCallback(() => {
     if (onlineStateRef.current.role !== 'host') return;
@@ -2570,6 +2712,7 @@ export default function App() {
             onStartLocalGame={handleStartLocalGame}
             onCreateOnlineRoom={handleCreateOnlineRoom}
             onJoinOnlineRoom={handleJoinOnlineRoom}
+            onCancelJoinOnlineRoom={handleCancelJoinOnlineRoom}
             onUpdateOnlineProfile={handleUpdateOnlineProfile}
             onStartOnlineGame={handleStartOnlineGame}
             onLeaveOnlineRoom={handleLeaveOnlineRoom}
@@ -2623,7 +2766,10 @@ export default function App() {
               chatMessages={chatMessages}
               unreadChatCount={unreadChatCount}
               turnCount={turnCount}
-              roomCode={onlineState.roomCode}
+              roomCode={
+                onlineState.roomName ||
+                (onlineState.slotId ? `Slot #${onlineState.slotId}` : '')
+              }
               isOnlineMode={isOnlineMode}
               localPlayerId={onlineState.localPlayerId}
               muted={muted}
