@@ -29,14 +29,18 @@ import {
 import { formatCompactRupiah, formatRupiah } from './utils/format';
 import { soundEngine } from './utils/sound';
 import {
+  clearOnlineSession,
   ClientActionPayload,
   createPeerInstance,
   DiscoveredRoomInfo,
   getSlotPeerId,
+  loadOnlineSession,
   OnlineLobbyMember,
   PeerPacket,
   ROOM_SLOT_COUNT,
   safeSend,
+  saveOnlineSession,
+  StoredOnlineSession,
   SyncedGameEvent,
   SyncedGameState,
 } from './utils/multiplayer';
@@ -52,7 +56,7 @@ import { CardModal } from './components/CardModal';
 import { VictoryModal } from './components/VictoryModal';
 import { THROW_PROPS, ThrowPropsOverlay } from './components/ThrowPropsLayer';
 import { GameMenuModal, GameMenuTab } from './components/GameMenuModal';
-import { Maximize2, Smartphone } from 'lucide-react';
+import { Loader2, Maximize2, Smartphone, WifiOff } from 'lucide-react';
 
 function shuffleArray<T>(items: T[]): T[] {
   const arr = [...items];
@@ -173,18 +177,26 @@ export default function App() {
   // Online multiplayer state
   const [onlineState, setOnlineState] =
     useState<OnlineSessionInfo>(INITIAL_ONLINE_STATE);
+  const [isReconnecting, setIsReconnecting] = useState<boolean>(false);
+  const [rejoinNotice, setRejoinNotice] = useState<string>('');
   const onlineStateRef = useRef<OnlineSessionInfo>(onlineState);
   onlineStateRef.current = onlineState;
 
   const peerRef = useRef<Peer | null>(null);
   const hostConnectionsRef = useRef<Map<string, DataConnection>>(new Map());
+  const lastSeenAtRef = useRef<Map<string, number>>(new Map());
   const clientConnRef = useRef<DataConnection | null>(null);
+  const clientLastSeenRef = useRef<number>(Date.now());
   const onlineStartingMoneyRef = useRef<number>(1000000);
   const onlineMembersRef = useRef<OnlineLobbyMember[]>([]);
   const activeSlotIdRef = useRef<number | null>(null);
   const activeRoomNameRef = useRef<string>('');
   const heartbeatIntervalRef = useRef<number | null>(null);
   const joinTimeoutRef = useRef<number | null>(null);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const rejoinAttemptCountRef = useRef<number>(0);
+  const isAutoRejoiningRef = useRef<boolean>(false);
+  const intentionalLeaveRef = useRef<boolean>(false);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
 
   // Shuffled card decks
@@ -198,12 +210,21 @@ export default function App() {
   const propertiesRef = useRef<Record<number, PropertyState>>(properties);
   const trapsRef = useRef<TrapOnBoard[]>(trapsOnBoard);
   const centerPotRef = useRef<number>(centerPot);
+  const diceRef = useRef<[number, number]>(dice);
+  const diceStepPopupRef = useRef<{ playerId: number; steps: number } | null>(
+    diceStepPopup
+  );
+  const isRollingRef = useRef<boolean>(isRolling);
   const turnCountRef = useRef<number>(turnCount);
   const doublesPendingRef = useRef<boolean>(doublesPending);
   const doublesCountRef = useRef<number>(doublesCount);
   const canRollRef = useRef<boolean>(canRoll);
   const isAnimatingTurnRef = useRef<boolean>(isAnimatingTurn);
   const activeModalRef = useRef<ActiveModal>(activeModal);
+  const logsRef = useRef<GameLogEntry[]>(logs);
+  const chatMessagesRef = useRef<ChatMessage[]>(chatMessages);
+  const turnStatusTextRef = useRef<string>(turnStatusText);
+  const winnerRef = useRef<Player | null>(winner);
   const pendingTrapActionRef = useRef<(() => void) | null>(null);
   const gameSessionIdRef = useRef<number>(0);
   const menuOpenRef = useRef<boolean>(menuOpen);
@@ -215,12 +236,19 @@ export default function App() {
   propertiesRef.current = properties;
   trapsRef.current = trapsOnBoard;
   centerPotRef.current = centerPot;
+  diceRef.current = dice;
+  diceStepPopupRef.current = diceStepPopup;
+  isRollingRef.current = isRolling;
   turnCountRef.current = turnCount;
   doublesPendingRef.current = doublesPending;
   doublesCountRef.current = doublesCount;
   canRollRef.current = canRoll;
   isAnimatingTurnRef.current = isAnimatingTurn;
   activeModalRef.current = activeModal;
+  logsRef.current = logs;
+  chatMessagesRef.current = chatMessages;
+  turnStatusTextRef.current = turnStatusText;
+  winnerRef.current = winner;
   menuOpenRef.current = menuOpen;
   menuTabRef.current = menuTab;
 
@@ -388,55 +416,69 @@ export default function App() {
     };
   }, [acquireWakeLock, onlineState.role, releaseWakeLock]);
 
-  const cleanupPeer = useCallback(() => {
-    if (heartbeatIntervalRef.current !== null) {
-      window.clearInterval(heartbeatIntervalRef.current);
-      heartbeatIntervalRef.current = null;
-    }
-    if (joinTimeoutRef.current !== null) {
-      window.clearTimeout(joinTimeoutRef.current);
-      joinTimeoutRef.current = null;
-    }
-
-    hostConnectionsRef.current.forEach((conn) => {
-      try {
-        conn.close();
-      } catch {
-        // ignore
+  const cleanupPeer = useCallback(
+    (preserveSession = false) => {
+      if (heartbeatIntervalRef.current !== null) {
+        window.clearInterval(heartbeatIntervalRef.current);
+        heartbeatIntervalRef.current = null;
       }
-    });
-    hostConnectionsRef.current.clear();
-
-    if (clientConnRef.current) {
-      try {
-        clientConnRef.current.close();
-      } catch {
-        // ignore
+      if (joinTimeoutRef.current !== null) {
+        window.clearTimeout(joinTimeoutRef.current);
+        joinTimeoutRef.current = null;
       }
-      clientConnRef.current = null;
-    }
-
-    if (peerRef.current) {
-      try {
-        peerRef.current.destroy();
-      } catch {
-        // ignore
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
       }
-      peerRef.current = null;
-    }
 
-    onlineMembersRef.current = [];
-    activeSlotIdRef.current = null;
-    activeRoomNameRef.current = '';
-    setOnlineState(INITIAL_ONLINE_STATE);
-    void releaseWakeLock();
-  }, [releaseWakeLock]);
+      hostConnectionsRef.current.forEach((conn) => {
+        try {
+          conn.close();
+        } catch {
+          // ignore
+        }
+      });
+      hostConnectionsRef.current.clear();
+      lastSeenAtRef.current.clear();
+
+      if (clientConnRef.current) {
+        try {
+          clientConnRef.current.close();
+        } catch {
+          // ignore
+        }
+        clientConnRef.current = null;
+      }
+
+      if (peerRef.current) {
+        try {
+          peerRef.current.destroy();
+        } catch {
+          // ignore
+        }
+        peerRef.current = null;
+      }
+
+      if (!preserveSession) {
+        clearOnlineSession();
+        isAutoRejoiningRef.current = false;
+        rejoinAttemptCountRef.current = 0;
+        setIsReconnecting(false);
+        onlineMembersRef.current = [];
+        activeSlotIdRef.current = null;
+        activeRoomNameRef.current = '';
+        setOnlineState(INITIAL_ONLINE_STATE);
+        void releaseWakeLock();
+      }
+    },
+    [releaseWakeLock]
+  );
 
   useEffect(() => {
     return () => {
       clearAllTimers();
       soundEngine.stopBgm();
-      cleanupPeer();
+      cleanupPeer(true);
     };
   }, [cleanupPeer, clearAllTimers]);
 
@@ -445,6 +487,33 @@ export default function App() {
     hostConnectionsRef.current.forEach((conn) => {
       safeSend(conn, packet);
     });
+  }, []);
+
+  const buildStateSnapshot = useCallback((): SyncedGameState => {
+    const modal = activeModalRef.current;
+    return {
+      phase: phaseRef.current,
+      players: playersRef.current,
+      currentPlayerIndex: currentPlayerIndexRef.current,
+      properties: propertiesRef.current,
+      trapsOnBoard: trapsRef.current,
+      centerPot: centerPotRef.current,
+      dice: diceRef.current,
+      diceStepPopup: diceStepPopupRef.current,
+      isRolling: isRollingRef.current,
+      isAnimatingTurn: isAnimatingTurnRef.current,
+      canRoll: canRollRef.current,
+      doublesCount: doublesCountRef.current,
+      activeModal:
+        modal && (modal.type === 'tile_inspect' || modal.type === 'card_inspect')
+          ? null
+          : modal,
+      logs: logsRef.current,
+      chatMessages: chatMessagesRef.current,
+      turnStatusText: turnStatusTextRef.current,
+      turnCount: turnCountRef.current,
+      winner: winnerRef.current,
+    };
   }, []);
 
   // Automatically sync authoritative Host state to all connected phones
@@ -661,11 +730,19 @@ export default function App() {
 
   const checkWinnerOrBankrupt = useCallback(
     (updatedPlayers: Player[]) => {
-      const alive = updatedPlayers.filter((p) => !p.bankrupt);
-      if (alive.length <= 1 && updatedPlayers.length > 1) {
-        const winPlayer = alive[0] || updatedPlayers[0];
+      const aliveConnected = updatedPlayers.filter(
+        (p) => !p.bankrupt && !p.isDisconnected
+      );
+      if (aliveConnected.length <= 1 && updatedPlayers.length > 1) {
+        const winPlayer =
+          aliveConnected[0] ||
+          updatedPlayers.find((p) => !p.bankrupt) ||
+          updatedPlayers[0];
+        winnerRef.current = winPlayer;
+        phaseRef.current = 'GAME_OVER';
         setWinner(winPlayer);
         setPhase('GAME_OVER');
+        clearOnlineSession();
         soundEngine.stopBgm();
         emitSfx('victory');
         addLog(`SELAMAT! ${winPlayer.name} menjadi pemenang terakhir!`, 'win');
@@ -742,6 +819,7 @@ export default function App() {
           collectedCards: [],
           bankrupt: false,
           isWalking: false,
+          isDisconnected: false,
         };
       });
 
@@ -819,7 +897,7 @@ export default function App() {
     while (safety < allPlayers.length) {
       if (gameSessionIdRef.current !== sessionId) return;
       const candidate = playersRef.current[nextIdx];
-      if (!candidate.bankrupt) {
+      if (!candidate.bankrupt && !candidate.isDisconnected) {
         if (candidate.scoldedRounds > 0) {
           const cleared = playersRef.current.map((p) =>
             p.id === candidate.id ? { ...p, scoldedRounds: 0 } : p
@@ -870,8 +948,13 @@ export default function App() {
     setDoublesPending(false);
     setCanRoll(true);
     setIsAnimatingTurn(false);
-    setTurnStatusText(`Giliran ${playersRef.current[nextIdx]?.name ?? ''} Jalan!`);
+    const nextName = playersRef.current[nextIdx]?.name ?? '';
+    turnStatusTextRef.current = `Giliran ${nextName} Jalan!`;
+    setTurnStatusText(`Giliran ${nextName} Jalan!`);
   }, [addLog, checkWinnerOrBankrupt, emitSfx]);
+
+  const advanceToNextPlayerRef = useRef(advanceToNextPlayer);
+  advanceToNextPlayerRef.current = advanceToNextPlayer;
 
   const finishTurnStep = useCallback(
     async (allowExtraRollIfPending = true) => {
@@ -888,6 +971,7 @@ export default function App() {
         doublesPendingRef.current &&
         currentPlayer &&
         !currentPlayer.bankrupt &&
+        !currentPlayer.isDisconnected &&
         !currentPlayer.inJail
       ) {
         doublesPendingRef.current = false;
@@ -1239,16 +1323,26 @@ export default function App() {
     ]
   );
 
-  const executeRollDice = useCallback(async () => {
-    const player = playersRef.current[currentPlayerIndexRef.current];
-    if (
-      !player ||
-      player.bankrupt ||
-      isAnimatingTurnRef.current ||
-      !canRollRef.current
-    ) {
-      return;
-    }
+  const executeRollDice = useCallback(
+    async (requesterPlayerId?: number) => {
+      const player = playersRef.current[currentPlayerIndexRef.current];
+      // Strict online turn-ownership guard: Host/other players may never roll someone else's dice
+      if (onlineStateRef.current.role !== null) {
+        const actorId =
+          requesterPlayerId ?? onlineStateRef.current.localPlayerId;
+        if (!player || actorId === null || actorId !== player.id) {
+          return;
+        }
+      }
+      if (
+        !player ||
+        player.bankrupt ||
+        player.isDisconnected ||
+        isAnimatingTurnRef.current ||
+        !canRollRef.current
+      ) {
+        return;
+      }
 
     const sessionId = gameSessionIdRef.current;
     canRollRef.current = false;
@@ -1797,7 +1891,7 @@ export default function App() {
 
       switch (payload.action) {
         case 'ROLL_DICE':
-          void executeRollDice();
+          void executeRollDice(playerId);
           break;
         case 'PAY_JAIL_FINE':
           executePayJailFine();
@@ -1863,6 +1957,157 @@ export default function App() {
     []
   );
 
+  const handleGuestDisconnected = useCallback(
+    (peerId: string) => {
+      if (onlineStateRef.current.role !== 'host') return;
+      const leaving = onlineMembersRef.current.find((m) => m.peerId === peerId);
+      hostConnectionsRef.current.delete(peerId);
+      lastSeenAtRef.current.delete(peerId);
+      if (!leaving || leaving.isHost) return;
+
+      const slotId =
+        activeSlotIdRef.current ?? onlineStateRef.current.slotId ?? 1;
+      const roomName =
+        activeRoomNameRef.current || onlineStateRef.current.roomName;
+
+      if (phaseRef.current === 'LOBBY') {
+        onlineMembersRef.current = onlineMembersRef.current.filter(
+          (m) => m.peerId !== peerId
+        );
+        broadcastLobbyMembers(slotId, roomName);
+        return;
+      }
+
+      if (phaseRef.current !== 'PLAYING') return;
+
+      const targetPlayer = playersRef.current.find(
+        (p) => p.id === leaving.playerId
+      );
+      if (!targetPlayer || targetPlayer.bankrupt || targetPlayer.isDisconnected) {
+        return;
+      }
+
+      const updatedPlayers = playersRef.current.map((p) =>
+        p.id === leaving.playerId
+          ? { ...p, isDisconnected: true, isWalking: false }
+          : p
+      );
+      playersRef.current = updatedPlayers;
+      setPlayers(updatedPlayers);
+      addLog(
+        `${targetPlayer.name} terputus koneksi dan berstatus KELUAR sementara.`,
+        'bad'
+      );
+
+      if (checkWinnerOrBankrupt(updatedPlayers)) {
+        const winSnap = buildStateSnapshot();
+        broadcastPacket({ type: 'FULL_STATE_SYNC', state: winSnap });
+        return;
+      }
+
+      const activeTurnPlayer = playersRef.current[currentPlayerIndexRef.current];
+      if (activeTurnPlayer && activeTurnPlayer.id === leaving.playerId) {
+        gameSessionIdRef.current += 1;
+        activeModalRef.current = null;
+        pendingTrapActionRef.current = null;
+        diceStepPopupRef.current = null;
+        isRollingRef.current = false;
+        isAnimatingTurnRef.current = false;
+        canRollRef.current = false;
+        doublesPendingRef.current = false;
+
+        setActiveModal(null);
+        setDiceStepPopup(null);
+        setIsRolling(false);
+        setIsAnimatingTurn(false);
+        setCanRoll(false);
+        setDoublesPending(false);
+
+        void advanceToNextPlayerRef.current();
+      }
+    },
+    [
+      addLog,
+      broadcastLobbyMembers,
+      broadcastPacket,
+      buildStateSnapshot,
+      checkWinnerOrBankrupt,
+    ]
+  );
+
+  const handleGuestDisconnectedRef = useRef(handleGuestDisconnected);
+  handleGuestDisconnectedRef.current = handleGuestDisconnected;
+
+  const applySyncedState = useCallback((s: SyncedGameState) => {
+    if (phaseRef.current === 'LOBBY' && s.phase === 'PLAYING') {
+      soundEngine.startBacksound();
+    }
+    if (s.phase === 'GAME_OVER') {
+      clearOnlineSession();
+      isAutoRejoiningRef.current = false;
+      setIsReconnecting(false);
+      soundEngine.stopBgm();
+    } else if (s.phase === 'LOBBY') {
+      soundEngine.startBacksound();
+    }
+
+    phaseRef.current = s.phase;
+    playersRef.current = s.players;
+    currentPlayerIndexRef.current = s.currentPlayerIndex;
+    propertiesRef.current = s.properties;
+    trapsRef.current = s.trapsOnBoard;
+    centerPotRef.current = s.centerPot;
+    diceRef.current = s.dice;
+    diceStepPopupRef.current = s.diceStepPopup ?? null;
+    isRollingRef.current = s.isRolling;
+    isAnimatingTurnRef.current = s.isAnimatingTurn;
+    canRollRef.current = s.canRoll;
+    doublesCountRef.current = s.doublesCount;
+    logsRef.current = s.logs;
+    turnStatusTextRef.current = s.turnStatusText || '';
+    turnCountRef.current = s.turnCount;
+    winnerRef.current = s.winner;
+
+    setPhase(s.phase);
+    setPlayers(s.players);
+    setCurrentPlayerIndex(s.currentPlayerIndex);
+    setProperties(s.properties);
+    setTrapsOnBoard(s.trapsOnBoard);
+    setCenterPot(s.centerPot);
+    setDice(s.dice);
+    setDiceStepPopup(s.diceStepPopup ?? null);
+    setIsRolling(s.isRolling);
+    setIsAnimatingTurn(s.isAnimatingTurn);
+    setCanRoll(s.canRoll);
+    setDoublesCount(s.doublesCount);
+    setLogs(s.logs);
+    setChatMessages((prev) => {
+      const next = s.chatMessages || [];
+      chatMessagesRef.current = next;
+      if (next.length > prev.length) {
+        soundEngine.playChatPop();
+        if (!menuOpenRef.current || menuTabRef.current !== 'chat') {
+          setUnreadChatCount((c) => c + (next.length - prev.length));
+        }
+      }
+      return next;
+    });
+    setTurnStatusText(s.turnStatusText || '');
+    setTurnCount(s.turnCount);
+    setWinner(s.winner);
+
+    if (s.activeModal !== null) {
+      activeModalRef.current = s.activeModal;
+      setActiveModal(s.activeModal);
+    } else if (
+      activeModalRef.current?.type !== 'tile_inspect' &&
+      activeModalRef.current?.type !== 'card_inspect'
+    ) {
+      activeModalRef.current = null;
+      setActiveModal(null);
+    }
+  }, []);
+
   const handleCreateOnlineRoom = useCallback(
     (
       hostProfile: PlayerSetupConfig,
@@ -1872,7 +2117,9 @@ export default function App() {
       if (detectNonLaptopDevice()) {
         void enterFullscreen();
       }
-      cleanupPeer();
+      intentionalLeaveRef.current = false;
+      setRejoinNotice('');
+      cleanupPeer(false);
       onlineStartingMoneyRef.current = startingMoney;
 
       const cleanHostName =
@@ -1886,7 +2133,7 @@ export default function App() {
 
       const attemptSlot = (slotId: number) => {
         if (slotId > ROOM_SLOT_COUNT) {
-          cleanupPeer();
+          cleanupPeer(false);
           setOnlineState({
             role: null,
             slotId: null,
@@ -1935,6 +2182,15 @@ export default function App() {
             );
           }
 
+          saveOnlineSession({
+            roomSlotId: slotId,
+            roomName: cleanRoomName,
+            playerId: 1,
+            playerName: cleanHostName,
+            character: hostProfile.character,
+            role: 'host',
+          });
+
           setOnlineState((prev) => ({
             ...prev,
             role: 'host',
@@ -1945,16 +2201,32 @@ export default function App() {
             localPlayerId: 1,
           }));
 
-          // Lightweight 5s heartbeat ping between Host & connected guests
+          // 2s heartbeat ping + 5s silence timeout detection for connected guests
           if (heartbeatIntervalRef.current !== null) {
             window.clearInterval(heartbeatIntervalRef.current);
           }
           heartbeatIntervalRef.current = window.setInterval(() => {
-            const ts = Date.now();
+            const now = Date.now();
             hostConnectionsRef.current.forEach((conn) => {
-              safeSend(conn, { type: 'PING', ts });
+              safeSend(conn, { type: 'PING', ts: now });
             });
-          }, 5000);
+            onlineMembersRef.current.forEach((member) => {
+              if (member.isHost) return;
+              const player = playersRef.current.find(
+                (p) => p.id === member.playerId
+              );
+              if (
+                phaseRef.current === 'PLAYING' &&
+                (!player || player.bankrupt || player.isDisconnected)
+              ) {
+                return;
+              }
+              const lastSeen = lastSeenAtRef.current.get(member.peerId);
+              if (lastSeen !== undefined && now - lastSeen > 5000) {
+                handleGuestDisconnectedRef.current(member.peerId);
+              }
+            });
+          }, 2000);
         });
 
         peer.on('disconnected', () => {
@@ -1973,6 +2245,10 @@ export default function App() {
           conn.on('data', (raw) => {
             const packet = raw as PeerPacket;
             if (!packet || typeof packet !== 'object') return;
+
+            if (hostConnectionsRef.current.has(conn.peer)) {
+              lastSeenAtRef.current.set(conn.peer, Date.now());
+            }
 
             if (packet.type === 'PING') {
               safeSend(conn, { type: 'PONG', ts: packet.ts });
@@ -1995,6 +2271,137 @@ export default function App() {
                   maxPlayers: 4,
                   isPlaying: phaseRef.current !== 'LOBBY',
                 },
+              });
+              return;
+            }
+
+            if (packet.type === 'REJOIN_REQUEST') {
+              if (phaseRef.current === 'GAME_OVER') {
+                safeSend(conn, {
+                  type: 'REJOIN_REJECTED',
+                  reason: 'Permainan telah berakhir.',
+                });
+                return;
+              }
+
+              const currentRoomName = activeRoomNameRef.current || cleanRoomName;
+
+              if (phaseRef.current === 'LOBBY') {
+                const existingMember = onlineMembersRef.current.find(
+                  (m) =>
+                    !m.isHost &&
+                    (m.playerId === packet.playerId ||
+                      m.character === packet.character)
+                );
+                if (!existingMember) {
+                  safeSend(conn, {
+                    type: 'REJOIN_REJECTED',
+                    reason: 'Permainan telah berakhir.',
+                  });
+                  return;
+                }
+                if (existingMember.peerId !== conn.peer) {
+                  hostConnectionsRef.current.delete(existingMember.peerId);
+                  lastSeenAtRef.current.delete(existingMember.peerId);
+                }
+                hostConnectionsRef.current.set(conn.peer, conn);
+                lastSeenAtRef.current.set(conn.peer, Date.now());
+                onlineMembersRef.current = onlineMembersRef.current.map((m) =>
+                  m.playerId === existingMember.playerId
+                    ? { ...m, peerId: conn.peer }
+                    : m
+                );
+                safeSend(conn, {
+                  type: 'REJOIN_ACCEPTED',
+                  playerId: existingMember.playerId,
+                  slotId,
+                  roomName: currentRoomName,
+                  members: [...onlineMembersRef.current],
+                });
+                broadcastLobbyMembers(slotId, currentRoomName);
+                return;
+              }
+
+              // phaseRef.current === 'PLAYING': match player by playerId or character
+              const matchedPlayer =
+                playersRef.current.find(
+                  (p) =>
+                    p.id === packet.playerId &&
+                    p.character === packet.character &&
+                    !p.bankrupt
+                ) ||
+                playersRef.current.find(
+                  (p) => p.id === packet.playerId && !p.bankrupt
+                ) ||
+                playersRef.current.find(
+                  (p) => p.character === packet.character && !p.bankrupt
+                );
+
+              if (!matchedPlayer || matchedPlayer.id === 1) {
+                safeSend(conn, {
+                  type: 'REJOIN_REJECTED',
+                  reason: 'Permainan telah berakhir.',
+                });
+                return;
+              }
+
+              // Replace stale peer connection for this playerId
+              const oldMember = onlineMembersRef.current.find(
+                (m) => m.playerId === matchedPlayer.id
+              );
+              if (oldMember && oldMember.peerId !== conn.peer) {
+                hostConnectionsRef.current.delete(oldMember.peerId);
+                lastSeenAtRef.current.delete(oldMember.peerId);
+              }
+              hostConnectionsRef.current.set(conn.peer, conn);
+              lastSeenAtRef.current.set(conn.peer, Date.now());
+
+              if (oldMember) {
+                onlineMembersRef.current = onlineMembersRef.current.map((m) =>
+                  m.playerId === matchedPlayer.id
+                    ? { ...m, peerId: conn.peer }
+                    : m
+                );
+              } else {
+                onlineMembersRef.current = [
+                  ...onlineMembersRef.current,
+                  {
+                    peerId: conn.peer,
+                    playerId: matchedPlayer.id,
+                    name: matchedPlayer.name,
+                    character: matchedPlayer.character,
+                    color: matchedPlayer.color,
+                    colorName: matchedPlayer.colorName,
+                    isHost: false,
+                  },
+                ];
+              }
+
+              // Restore player status (keep exact lastTileIndex position, money, properties, traps & cards)
+              const restoredPlayers = playersRef.current.map((p) =>
+                p.id === matchedPlayer.id
+                  ? { ...p, isDisconnected: false, isWalking: false }
+                  : p
+              );
+              playersRef.current = restoredPlayers;
+              setPlayers(restoredPlayers);
+              addLog(
+                `${matchedPlayer.name} tersambung kembali ke permainan!`,
+                'good'
+              );
+
+              const fullSnapshot = buildStateSnapshot();
+              safeSend(conn, {
+                type: 'REJOIN_ACCEPTED',
+                playerId: matchedPlayer.id,
+                slotId,
+                roomName: currentRoomName,
+                members: [...onlineMembersRef.current],
+                state: fullSnapshot,
+              });
+              broadcastPacket({
+                type: 'FULL_STATE_SYNC',
+                state: fullSnapshot,
               });
               return;
             }
@@ -2048,6 +2455,7 @@ export default function App() {
               };
 
               hostConnectionsRef.current.set(conn.peer, conn);
+              lastSeenAtRef.current.set(conn.peer, Date.now());
               onlineMembersRef.current = [
                 ...onlineMembersRef.current,
                 newMember,
@@ -2107,24 +2515,11 @@ export default function App() {
           });
 
           conn.on('close', () => {
-            // Ignore ephemeral scanner connections that only sent PING_INFO
-            const leaving = onlineMembersRef.current.find(
-              (m) => m.peerId === conn.peer
-            );
-            hostConnectionsRef.current.delete(conn.peer);
-            if (!leaving) return;
+            handleGuestDisconnectedRef.current(conn.peer);
+          });
 
-            if (phaseRef.current === 'LOBBY') {
-              onlineMembersRef.current = onlineMembersRef.current.filter(
-                (m) => m.peerId !== conn.peer
-              );
-              broadcastLobbyMembers(
-                slotId,
-                activeRoomNameRef.current || cleanRoomName
-              );
-            } else {
-              addLog(`${leaving.name} terputus dari room online.`, 'bad');
-            }
+          conn.on('error', () => {
+            handleGuestDisconnectedRef.current(conn.peer);
           });
         });
 
@@ -2140,7 +2535,7 @@ export default function App() {
             attemptSlot(slotId + 1);
             return;
           }
-          cleanupPeer();
+          cleanupPeer(false);
           setOnlineState({
             role: null,
             slotId: null,
@@ -2156,20 +2551,368 @@ export default function App() {
 
       attemptSlot(1);
     },
-    [addLog, broadcastLobbyMembers, cleanupPeer, enterFullscreen]
+    [
+      addLog,
+      broadcastLobbyMembers,
+      broadcastPacket,
+      buildStateSnapshot,
+      cleanupPeer,
+      enterFullscreen,
+    ]
   );
 
   const handleCancelJoinOnlineRoom = useCallback(() => {
-    cleanupPeer();
+    intentionalLeaveRef.current = true;
+    cleanupPeer(false);
     setOnlineState(INITIAL_ONLINE_STATE);
   }, [cleanupPeer]);
+
+  const attachClientConnectionRef = useRef<
+    (
+      peer: Peer,
+      conn: DataConnection,
+      slotId: number,
+      roomName: string,
+      isRejoin: boolean,
+      onFinishTimeout?: () => void
+    ) => void
+  >(() => {});
+
+  const triggerAutoRejoinRef = useRef<(session?: StoredOnlineSession) => void>(
+    () => {}
+  );
+
+  const triggerAutoRejoin = useCallback(
+    (explicitSession?: StoredOnlineSession) => {
+      if (intentionalLeaveRef.current) return;
+      const stored = explicitSession ?? loadOnlineSession();
+      if (!stored || stored.role !== 'client') return;
+      if (isAutoRejoiningRef.current) return;
+
+      isAutoRejoiningRef.current = true;
+      rejoinAttemptCountRef.current = 0;
+      setIsReconnecting(true);
+      activeSlotIdRef.current = stored.roomSlotId;
+      activeRoomNameRef.current = stored.roomName;
+      setOnlineState((prev) => ({
+        role: 'client',
+        slotId: stored.roomSlotId,
+        roomName: stored.roomName,
+        status: 'connecting',
+        members: prev.members,
+        localPlayerId: stored.playerId,
+        assignedCharacter: stored.character,
+      }));
+
+      const attemptRejoin = () => {
+        if (intentionalLeaveRef.current) {
+          isAutoRejoiningRef.current = false;
+          setIsReconnecting(false);
+          return;
+        }
+        const latestStored = loadOnlineSession();
+        if (!latestStored || latestStored.role !== 'client') {
+          isAutoRejoiningRef.current = false;
+          setIsReconnecting(false);
+          return;
+        }
+
+        cleanupPeer(true);
+        rejoinAttemptCountRef.current += 1;
+
+        const peer = createPeerInstance();
+        peerRef.current = peer;
+        let settledAttempt = false;
+        let attemptTimer: number | null = null;
+
+        const scheduleRetry = (isPeerUnavailable: boolean) => {
+          if (settledAttempt || peerRef.current !== peer) return;
+          settledAttempt = true;
+          if (attemptTimer !== null) {
+            window.clearTimeout(attemptTimer);
+            attemptTimer = null;
+          }
+          try {
+            peer.destroy();
+          } catch {
+            // ignore
+          }
+          peerRef.current = null;
+
+          if (isPeerUnavailable && rejoinAttemptCountRef.current >= 3) {
+            clearOnlineSession();
+            isAutoRejoiningRef.current = false;
+            setIsReconnecting(false);
+            cleanupPeer(false);
+            setPhase('LOBBY');
+            setActiveModal(null);
+            setWinner(null);
+            setRejoinNotice('Permainan telah berakhir.');
+            setOnlineState({
+              ...INITIAL_ONLINE_STATE,
+              status: 'error',
+              errorMsg: 'Permainan telah berakhir.',
+            });
+            return;
+          }
+
+          reconnectTimerRef.current = window.setTimeout(attemptRejoin, 3000);
+        };
+
+        attemptTimer = window.setTimeout(() => {
+          scheduleRetry(false);
+        }, 5500);
+
+        peer.on('open', () => {
+          if (settledAttempt || peerRef.current !== peer) return;
+          const conn = peer.connect(getSlotPeerId(latestStored.roomSlotId), {
+            reliable: true,
+          });
+          clientConnRef.current = conn;
+          attachClientConnectionRef.current(
+            peer,
+            conn,
+            latestStored.roomSlotId,
+            latestStored.roomName,
+            true,
+            () => {
+              if (attemptTimer !== null) {
+                window.clearTimeout(attemptTimer);
+                attemptTimer = null;
+              }
+              settledAttempt = true;
+            }
+          );
+
+          conn.on('open', () => {
+            if (settledAttempt || peerRef.current !== peer) return;
+            settledAttempt = true;
+            if (attemptTimer !== null) {
+              window.clearTimeout(attemptTimer);
+              attemptTimer = null;
+            }
+            safeSend(conn, {
+              type: 'REJOIN_REQUEST',
+              playerId: latestStored.playerId,
+              playerName: latestStored.playerName,
+              character: latestStored.character,
+            });
+          });
+        });
+
+        peer.on('error', (err) => {
+          scheduleRetry(err?.type === 'peer-unavailable');
+        });
+      };
+
+      attemptRejoin();
+    },
+    [cleanupPeer]
+  );
+
+  triggerAutoRejoinRef.current = triggerAutoRejoin;
+
+  const attachClientConnection = useCallback(
+    (
+      peer: Peer,
+      conn: DataConnection,
+      slotId: number,
+      roomName: string,
+      isRejoin: boolean,
+      onFinishTimeout?: () => void
+    ) => {
+      clientLastSeenRef.current = Date.now();
+
+      conn.on('open', () => {
+        if (peerRef.current !== peer) return;
+        clientLastSeenRef.current = Date.now();
+
+        if (heartbeatIntervalRef.current !== null) {
+          window.clearInterval(heartbeatIntervalRef.current);
+        }
+        heartbeatIntervalRef.current = window.setInterval(() => {
+          if (peerRef.current !== peer || peer.destroyed) return;
+          const now = Date.now();
+          if (conn.open) {
+            safeSend(conn, { type: 'PING', ts: now });
+          }
+          if (
+            now - clientLastSeenRef.current > 6000 &&
+            (phaseRef.current === 'PLAYING' || Boolean(loadOnlineSession()))
+          ) {
+            triggerAutoRejoinRef.current();
+          }
+        }, 2500);
+      });
+
+      conn.on('data', (raw) => {
+        const packet = raw as PeerPacket;
+        if (!packet || typeof packet !== 'object') return;
+        clientLastSeenRef.current = Date.now();
+
+        if (packet.type === 'PING') {
+          safeSend(conn, { type: 'PONG', ts: packet.ts });
+          return;
+        }
+        if (packet.type === 'PONG') {
+          return;
+        }
+
+        if (packet.type === 'REJOIN_ACCEPTED') {
+          onFinishTimeout?.();
+          isAutoRejoiningRef.current = false;
+          rejoinAttemptCountRef.current = 0;
+          setIsReconnecting(false);
+          setRejoinNotice('');
+          activeSlotIdRef.current = packet.slotId;
+          activeRoomNameRef.current = packet.roomName;
+
+          const matchedMember = packet.members.find(
+            (m) => m.playerId === packet.playerId
+          );
+          if (matchedMember) {
+            saveOnlineSession({
+              roomSlotId: packet.slotId,
+              roomName: packet.roomName,
+              playerId: matchedMember.playerId,
+              playerName: matchedMember.name,
+              character: matchedMember.character,
+              role: 'client',
+            });
+          }
+
+          setOnlineState({
+            role: 'client',
+            slotId: packet.slotId,
+            roomName: packet.roomName,
+            status: packet.state ? 'connected' : 'waiting',
+            members: packet.members,
+            localPlayerId: packet.playerId,
+            assignedCharacter: matchedMember?.character,
+          });
+
+          if (packet.state) {
+            applySyncedState(packet.state);
+            if (packet.state.phase === 'PLAYING') {
+              soundEngine.startBacksound();
+            }
+          }
+        } else if (packet.type === 'REJOIN_REJECTED') {
+          onFinishTimeout?.();
+          clearOnlineSession();
+          isAutoRejoiningRef.current = false;
+          setIsReconnecting(false);
+          cleanupPeer(false);
+          setPhase('LOBBY');
+          setActiveModal(null);
+          setWinner(null);
+          const msg = packet.reason || 'Permainan telah berakhir.';
+          setRejoinNotice(msg);
+          setOnlineState({
+            ...INITIAL_ONLINE_STATE,
+            status: 'error',
+            errorMsg: msg,
+          });
+        } else if (packet.type === 'LOBBY_SYNC') {
+          setOnlineState((prev) => ({
+            ...prev,
+            role: 'client',
+            slotId: packet.slotId,
+            roomName: packet.roomName,
+            status: 'waiting',
+            members: packet.members,
+          }));
+          const me = packet.members.find(
+            (m) => m.playerId === onlineStateRef.current.localPlayerId
+          );
+          if (me) {
+            saveOnlineSession({
+              roomSlotId: packet.slotId,
+              roomName: packet.roomName,
+              playerId: me.playerId,
+              playerName: me.name,
+              character: me.character,
+              role: 'client',
+            });
+          }
+        } else if (
+          packet.type === 'STATE_SYNC' ||
+          packet.type === 'FULL_STATE_SYNC'
+        ) {
+          applySyncedState(packet.state);
+        } else if (packet.type === 'GAME_EVENT') {
+          const ev = packet.event;
+          if (ev.kind === 'SFX') {
+            playLocalSfx(ev.sfx);
+          } else if (ev.kind === 'SHAKE') {
+            setScreenShake(true);
+            scheduleTimeout(() => setScreenShake(false), 620);
+          } else if (ev.kind === 'DELTA') {
+            spawnFloatingDelta(ev.playerId, ev.amount, false);
+          } else if (ev.kind === 'THROW_PROP') {
+            animateThrowPropVisual(
+              ev.fromPlayerId,
+              ev.toPlayerId,
+              ev.prop,
+              null
+            );
+          }
+        } else if (packet.type === 'RETURN_LOBBY') {
+          soundEngine.startBacksound();
+          setPhase('LOBBY');
+          setActiveModal(null);
+          setWinner(null);
+        }
+      });
+
+      const handleDisconnect = () => {
+        if (peerRef.current !== peer || intentionalLeaveRef.current) return;
+        const saved = loadOnlineSession();
+        if (
+          saved &&
+          saved.role === 'client' &&
+          (phaseRef.current === 'PLAYING' || isRejoin || onlineStateRef.current.role === 'client')
+        ) {
+          triggerAutoRejoinRef.current(saved);
+          return;
+        }
+        soundEngine.startBacksound();
+        cleanupPeer(false);
+        setPhase('LOBBY');
+        setOnlineState({
+          role: null,
+          slotId: null,
+          roomName: '',
+          status: 'error',
+          errorMsg: 'Koneksi ke Host terputus.',
+          members: [],
+          localPlayerId: null,
+        });
+      };
+
+      conn.on('close', handleDisconnect);
+      conn.on('error', handleDisconnect);
+    },
+    [
+      animateThrowPropVisual,
+      applySyncedState,
+      cleanupPeer,
+      playLocalSfx,
+      scheduleTimeout,
+      spawnFloatingDelta,
+    ]
+  );
+
+  attachClientConnectionRef.current = attachClientConnection;
 
   const handleJoinOnlineRoom = useCallback(
     (room: DiscoveredRoomInfo, profile: PlayerSetupConfig) => {
       if (detectNonLaptopDevice()) {
         void enterFullscreen();
       }
-      cleanupPeer();
+      intentionalLeaveRef.current = false;
+      setRejoinNotice('');
+      cleanupPeer(false);
 
       activeSlotIdRef.current = room.slotId;
       activeRoomNameRef.current = room.roomName;
@@ -2189,7 +2932,7 @@ export default function App() {
 
       joinTimeoutRef.current = window.setTimeout(() => {
         if (!joinedConfirmed && peerRef.current === peer) {
-          cleanupPeer();
+          cleanupPeer(false);
           setOnlineState({
             role: null,
             slotId: null,
@@ -2215,6 +2958,7 @@ export default function App() {
         if (peerRef.current !== peer) return;
         const conn = peer.connect(room.peerId, { reliable: true });
         clientConnRef.current = conn;
+        attachClientConnection(peer, conn, room.slotId, room.roomName, false);
 
         conn.on('open', () => {
           if (peerRef.current !== peer) return;
@@ -2227,35 +2971,28 @@ export default function App() {
               colorName: profile.colorName,
             },
           });
-
-          if (heartbeatIntervalRef.current !== null) {
-            window.clearInterval(heartbeatIntervalRef.current);
-          }
-          heartbeatIntervalRef.current = window.setInterval(() => {
-            if (conn.open) {
-              safeSend(conn, { type: 'PING', ts: Date.now() });
-            }
-          }, 5000);
         });
 
         conn.on('data', (raw) => {
           const packet = raw as PeerPacket;
           if (!packet || typeof packet !== 'object') return;
-
-          if (packet.type === 'PING') {
-            safeSend(conn, { type: 'PONG', ts: packet.ts });
-            return;
-          }
-          if (packet.type === 'PONG') {
-            return;
-          }
-
           if (packet.type === 'JOIN_ACCEPTED') {
             joinedConfirmed = true;
             if (joinTimeoutRef.current !== null) {
               window.clearTimeout(joinTimeoutRef.current);
               joinTimeoutRef.current = null;
             }
+            const me = packet.players.find(
+              (m) => m.playerId === packet.assignedPlayerId
+            );
+            saveOnlineSession({
+              roomSlotId: packet.slotId,
+              roomName: packet.roomName,
+              playerId: packet.assignedPlayerId,
+              playerName: me?.name || profile.name,
+              character: packet.assignedCharacter,
+              role: 'client',
+            });
             setOnlineState({
               role: 'client',
               slotId: packet.slotId,
@@ -2267,7 +3004,7 @@ export default function App() {
             });
           } else if (packet.type === 'JOIN_REJECTED') {
             joinedConfirmed = true;
-            cleanupPeer();
+            cleanupPeer(false);
             setOnlineState({
               role: null,
               slotId: null,
@@ -2277,106 +3014,18 @@ export default function App() {
               members: [],
               localPlayerId: null,
             });
-          } else if (packet.type === 'LOBBY_SYNC') {
-            setOnlineState((prev) => ({
-              ...prev,
-              role: 'client',
-              slotId: packet.slotId,
-              roomName: packet.roomName,
-              status: 'waiting',
-              members: packet.members,
-            }));
-          } else if (packet.type === 'STATE_SYNC') {
-            const s = packet.state;
-            if (phaseRef.current === 'LOBBY' && s.phase === 'PLAYING') {
-              soundEngine.startBacksound();
-            }
-            if (s.phase === 'GAME_OVER') {
-              soundEngine.stopBgm();
-            } else if (s.phase === 'LOBBY') {
-              soundEngine.startBacksound();
-            }
-
-            setPhase(s.phase);
-            setPlayers(s.players);
-            setCurrentPlayerIndex(s.currentPlayerIndex);
-            setProperties(s.properties);
-            setTrapsOnBoard(s.trapsOnBoard);
-            setCenterPot(s.centerPot);
-            setDice(s.dice);
-            setDiceStepPopup(s.diceStepPopup ?? null);
-            setIsRolling(s.isRolling);
-            setIsAnimatingTurn(s.isAnimatingTurn);
-            setCanRoll(s.canRoll);
-            setDoublesCount(s.doublesCount);
-            setLogs(s.logs);
-            setChatMessages((prev) => {
-              const next = s.chatMessages || [];
-              if (next.length > prev.length) {
-                soundEngine.playChatPop();
-                if (!menuOpenRef.current || menuTabRef.current !== 'chat') {
-                  setUnreadChatCount((c) => c + (next.length - prev.length));
-                }
-              }
-              return next;
-            });
-            setTurnStatusText(s.turnStatusText || '');
-            setTurnCount(s.turnCount);
-            setWinner(s.winner);
-
-            if (s.activeModal !== null) {
-              setActiveModal(s.activeModal);
-            } else if (
-              activeModalRef.current?.type !== 'tile_inspect' &&
-              activeModalRef.current?.type !== 'card_inspect'
-            ) {
-              setActiveModal(null);
-            }
-          } else if (packet.type === 'GAME_EVENT') {
-            const ev = packet.event;
-            if (ev.kind === 'SFX') {
-              playLocalSfx(ev.sfx);
-            } else if (ev.kind === 'SHAKE') {
-              setScreenShake(true);
-              scheduleTimeout(() => setScreenShake(false), 620);
-            } else if (ev.kind === 'DELTA') {
-              spawnFloatingDelta(ev.playerId, ev.amount, false);
-            } else if (ev.kind === 'THROW_PROP') {
-              animateThrowPropVisual(
-                ev.fromPlayerId,
-                ev.toPlayerId,
-                ev.prop,
-                null
-              );
-            }
-          } else if (packet.type === 'RETURN_LOBBY') {
-            soundEngine.startBacksound();
-            setPhase('LOBBY');
-            setActiveModal(null);
-            setWinner(null);
           }
-        });
-
-        conn.on('close', () => {
-          if (peerRef.current !== peer) return;
-          soundEngine.startBacksound();
-          cleanupPeer();
-          setPhase('LOBBY');
-          setOnlineState({
-            role: null,
-            slotId: null,
-            roomName: '',
-            status: 'error',
-            errorMsg: 'Koneksi ke Host terputus.',
-            members: [],
-            localPlayerId: null,
-          });
         });
       });
 
       peer.on('error', () => {
         if (peerRef.current !== peer) return;
-        cleanupPeer();
+        const saved = loadOnlineSession();
+        if (joinedConfirmed && saved && saved.role === 'client') {
+          triggerAutoRejoin(saved);
+          return;
+        }
+        cleanupPeer(false);
         setOnlineState({
           role: null,
           slotId: null,
@@ -2389,14 +3038,29 @@ export default function App() {
       });
     },
     [
-      animateThrowPropVisual,
+      attachClientConnection,
       cleanupPeer,
       enterFullscreen,
-      playLocalSfx,
-      scheduleTimeout,
-      spawnFloatingDelta,
+      triggerAutoRejoin,
     ]
   );
+
+  // Auto-rejoin on page refresh if a client online session token exists in sessionStorage
+  const checkedStoredSessionRef = useRef(false);
+  useEffect(() => {
+    if (!assetsLoaded || checkedStoredSessionRef.current) return;
+    checkedStoredSessionRef.current = true;
+    const saved = loadOnlineSession();
+    if (!saved) return;
+    if (saved.role === 'host') {
+      // Host browser refresh destroys authoritative memory state
+      clearOnlineSession();
+      return;
+    }
+    if (onlineStateRef.current.role === null) {
+      triggerAutoRejoin(saved);
+    }
+  }, [assetsLoaded, triggerAutoRejoin]);
 
   const handleUpdateOnlineProfile = useCallback(
     (profile: PlayerSetupConfig) => {
@@ -2423,10 +3087,22 @@ export default function App() {
             colorName: finalMeta.colorName,
           };
         });
-        broadcastLobbyMembers(
-          activeSlotIdRef.current ?? onlineStateRef.current.slotId ?? 1,
-          activeRoomNameRef.current || onlineStateRef.current.roomName
-        );
+        const slotId =
+          activeSlotIdRef.current ?? onlineStateRef.current.slotId ?? 1;
+        const roomName =
+          activeRoomNameRef.current || onlineStateRef.current.roomName;
+        const hostMember = onlineMembersRef.current.find((m) => m.isHost);
+        if (hostMember) {
+          saveOnlineSession({
+            roomSlotId: slotId,
+            roomName,
+            playerId: 1,
+            playerName: hostMember.name,
+            character: hostMember.character,
+            role: 'host',
+          });
+        }
+        broadcastLobbyMembers(slotId, roomName);
       } else if (
         onlineStateRef.current.role === 'client' &&
         clientConnRef.current
@@ -2460,8 +3136,9 @@ export default function App() {
   }, [enterFullscreen, startGameSession]);
 
   const handleLeaveOnlineRoom = useCallback(() => {
+    intentionalLeaveRef.current = true;
     soundEngine.startBacksound();
-    cleanupPeer();
+    cleanupPeer(false);
     setPhase('LOBBY');
   }, [cleanupPeer]);
 
@@ -2485,12 +3162,26 @@ export default function App() {
   };
 
   const handleRollDice = () => {
-    if (!isLocalTurn) return;
+    if (
+      isOnlineMode &&
+      (onlineState.localPlayerId === null ||
+        activeTurnPlayer?.id !== onlineState.localPlayerId)
+    ) {
+      return;
+    }
+    if (
+      !isLocalTurn ||
+      !canRoll ||
+      isAnimatingTurn ||
+      activeTurnPlayer?.isDisconnected
+    ) {
+      return;
+    }
     if (onlineState.role === 'client') {
       sendActionToHost({ action: 'ROLL_DICE' });
       return;
     }
-    void executeRollDice();
+    void executeRollDice(onlineState.localPlayerId ?? undefined);
   };
 
   const handlePayJailFine = () => {
@@ -2648,6 +3339,7 @@ export default function App() {
   };
 
   const handleReturnToLobby = () => {
+    intentionalLeaveRef.current = true;
     clearAllTimers();
     gameSessionIdRef.current += 1;
     soundEngine.startBacksound();
@@ -2663,7 +3355,7 @@ export default function App() {
       setWinner(null);
       return;
     }
-    cleanupPeer();
+    cleanupPeer(false);
     setPhase('LOBBY');
     setActiveModal(null);
     setWinner(null);
@@ -2699,6 +3391,53 @@ export default function App() {
       </div>
 
       <div ref={stageRef} className="stage-16-9 select-none">
+        {isReconnecting && (
+          <div
+            className="absolute top-[1.6cqh] left-1/2 -translate-x-1/2 z-[95] flex items-center gap-[0.8cqw] px-[1.3cqw] py-[0.7cqh] rounded-[0.9cqw] bg-[#1F140E]/95 text-amber-200 border-[0.16cqw] border-amber-400 shadow-xl max-w-[82%]"
+            role="status"
+            aria-live="polite"
+          >
+            <WifiOff className="w-[1.25cqw] h-[1.25cqw] text-amber-400 shrink-0" />
+            <Loader2 className="w-[1.15cqw] h-[1.15cqw] animate-spin text-amber-300 shrink-0" />
+            <span
+              className="font-bold text-white truncate"
+              style={{ fontSize: 'clamp(9px, 1.05cqw, 14px)' }}
+            >
+              Koneksi terputus, mencoba menyambung kembali...
+            </span>
+            <button
+              type="button"
+              onClick={handleReturnToLobby}
+              className="ml-[0.4cqw] px-[0.75cqw] py-[0.3cqh] rounded-[0.55cqw] bg-rose-600 hover:bg-rose-700 text-white font-extrabold cursor-pointer shrink-0"
+              style={{ fontSize: 'clamp(8px, 0.9cqw, 12px)' }}
+            >
+              Keluar ke Lobby
+            </button>
+          </div>
+        )}
+
+        {!isReconnecting && rejoinNotice && phase === 'LOBBY' && (
+          <div
+            className="absolute top-[1.6cqh] left-1/2 -translate-x-1/2 z-[95] flex items-center gap-[0.8cqw] px-[1.3cqw] py-[0.7cqh] rounded-[0.9cqw] bg-rose-900/95 text-white border-[0.16cqw] border-rose-300 shadow-xl max-w-[80%]"
+            role="alert"
+          >
+            <span
+              className="font-bold truncate"
+              style={{ fontSize: 'clamp(9px, 1.05cqw, 14px)' }}
+            >
+              {rejoinNotice}
+            </span>
+            <button
+              type="button"
+              onClick={() => setRejoinNotice('')}
+              className="px-[0.7cqw] py-[0.25cqh] rounded-[0.5cqw] bg-white/15 hover:bg-white/25 font-extrabold cursor-pointer shrink-0"
+              style={{ fontSize: 'clamp(8px, 0.9cqw, 12px)' }}
+            >
+              Tutup
+            </button>
+          </div>
+        )}
+
         {!assetsLoaded ? (
           <PreloaderScreen
             onComplete={() => {

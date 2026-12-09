@@ -57,6 +57,7 @@ export interface Player {
   collectedCards: CardDefinition[];
   bankrupt: boolean;
   isWalking: boolean;
+  isDisconnected?: boolean;
 }
 
 export interface CardDefinition {

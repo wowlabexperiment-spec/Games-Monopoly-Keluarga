@@ -237,14 +237,21 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                             {player.name}
                             {isOnlineMode && player.id === localPlayerId && ' (Kamu)'}
                           </span>
-                          {player.bankrupt && (
+                          {player.bankrupt ? (
                             <span
                               className="inline-flex items-center gap-[0.25cqw] font-bold text-rose-700"
                               style={{ fontSize: 'clamp(8px, 0.95cqw, 11px)' }}
                             >
                               <Skull className="w-[1cqw] h-[1cqw]" /> Gugur
                             </span>
-                          )}
+                          ) : player.isDisconnected ? (
+                            <span
+                              className="px-[0.4cqw] py-[0.1cqh] rounded-[0.35cqw] bg-red-900 text-white font-extrabold uppercase"
+                              style={{ fontSize: 'clamp(7px, 0.85cqw, 10px)' }}
+                            >
+                              KELUAR
+                            </span>
+                          ) : null}
                         </div>
                         <div
                           className="flex items-center gap-[0.35cqw] font-extrabold text-emerald-700 tabular-nums"

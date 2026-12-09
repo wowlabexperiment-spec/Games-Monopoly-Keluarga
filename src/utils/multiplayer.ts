@@ -145,11 +145,90 @@ export type PeerPacket =
       members: OnlineLobbyMember[];
     }
   | { type: 'STATE_SYNC'; state: SyncedGameState }
+  | { type: 'FULL_STATE_SYNC'; state: SyncedGameState }
+  | {
+      type: 'REJOIN_REQUEST';
+      playerId: number;
+      playerName: string;
+      character: CharacterId;
+    }
+  | {
+      type: 'REJOIN_ACCEPTED';
+      playerId: number;
+      slotId: number;
+      roomName: string;
+      members: OnlineLobbyMember[];
+      state?: SyncedGameState;
+    }
+  | { type: 'REJOIN_REJECTED'; reason: string }
   | { type: 'GAME_EVENT'; event: SyncedGameEvent }
   | { type: 'CLIENT_ACTION'; playerId: number; payload: ClientActionPayload }
   | { type: 'RETURN_LOBBY' }
   | { type: 'PING'; ts: number }
   | { type: 'PONG'; ts: number };
+
+export interface StoredOnlineSession {
+  roomSlotId: number;
+  roomName: string;
+  playerId: number;
+  playerName: string;
+  character: CharacterId;
+  role: 'host' | 'client';
+}
+
+const ONLINE_SESSION_STORAGE_KEY = 'monopoli_keluarga_online_session';
+
+export function saveOnlineSession(session: StoredOnlineSession): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(
+      ONLINE_SESSION_STORAGE_KEY,
+      JSON.stringify(session)
+    );
+  } catch {
+    // ignore storage quota / private mode issues
+  }
+}
+
+export function loadOnlineSession(): StoredOnlineSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(ONLINE_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredOnlineSession>;
+    if (
+      typeof parsed.roomSlotId === 'number' &&
+      typeof parsed.playerId === 'number' &&
+      typeof parsed.playerName === 'string' &&
+      typeof parsed.character === 'string' &&
+      (parsed.role === 'host' || parsed.role === 'client')
+    ) {
+      return {
+        roomSlotId: parsed.roomSlotId,
+        roomName:
+          typeof parsed.roomName === 'string' && parsed.roomName.trim()
+            ? parsed.roomName
+            : `Slot #${parsed.roomSlotId}`,
+        playerId: parsed.playerId,
+        playerName: parsed.playerName,
+        character: parsed.character,
+        role: parsed.role,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearOnlineSession(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(ONLINE_SESSION_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 export function getSlotPeerId(slotId: number): string {
   return `${PEER_SLOT_PREFIX}${slotId}`;

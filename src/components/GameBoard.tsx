@@ -215,14 +215,23 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   };
 
   const activePlayers = players.filter((p) => !p.bankrupt);
+  const disconnectedPlayers = activePlayers.filter((p) => p.isDisconnected);
+
+  const isStrictLocalTurn =
+    !isOnlineMode ||
+    (currentPlayer !== undefined &&
+      localPlayerId !== null &&
+      currentPlayer.id === localPlayerId);
 
   const localPlayerObj =
     isOnlineMode && localPlayerId !== null
       ? players.find((p) => p.id === localPlayerId && !p.bankrupt)
       : undefined;
   const throwerId: number | null = isOnlineMode
-    ? localPlayerObj?.id ?? null
-    : currentPlayer && !currentPlayer.bankrupt
+    ? localPlayerObj && !localPlayerObj.isDisconnected
+      ? localPlayerObj.id
+      : null
+    : currentPlayer && !currentPlayer.bankrupt && !currentPlayer.isDisconnected
     ? currentPlayer.id
     : null;
 
@@ -236,7 +245,10 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   useEffect(() => {
     if (throwPopupPlayerId === null) return;
     const stillValid = activePlayers.some(
-      (p) => p.id === throwPopupPlayerId && p.id !== throwerId
+      (p) =>
+        p.id === throwPopupPlayerId &&
+        p.id !== throwerId &&
+        !p.isDisconnected
     );
     if (!stillValid) {
       setThrowPopupPlayerId(null);
@@ -838,24 +850,28 @@ export const GameBoard: React.FC<GameBoardProps> = ({
               </button>
             </div>
 
-            {/* CENTER BUTTON: Kocok Dadu / Turn Status */}
+            {/* CENTER BUTTON: Kocok Dadu / Turn Status (Strictly locked to currentTurnPlayer in Online Mode) */}
             {currentPlayer && !currentPlayer.bankrupt && (
               <>
-                {!isLocalTurn ? (
+                {!isStrictLocalTurn || !isLocalTurn ? (
                   <div
                     className="px-[1.3cqw] py-[0.95cqh] rounded-[1.1cqw] bg-amber-100/95 border-[0.16cqw] border-[#2B2118] shadow-[0_0.35cqh_0_#2B2118] inline-flex items-center gap-[0.45cqw] font-extrabold text-[#2B2118]"
                     style={{ fontSize: '1.05cqw' }}
                   >
                     <Lock className="w-[1.2cqw] h-[1.2cqw] text-orange-600 shrink-0" />
                     <span className="truncate max-w-[22cqw]">
-                      Giliran {currentPlayer.name} jalan...
+                      Menunggu {currentPlayer.name}...
                     </span>
                   </div>
-                ) : currentPlayer.inJail && canRoll ? (
+                ) : currentPlayer.inJail && canRoll && !isRolling ? (
                   <div className="flex items-center gap-[0.65cqw]">
                     <button
                       type="button"
-                      disabled={currentPlayer.money < 50000 || isAnimatingTurn}
+                      disabled={
+                        currentPlayer.money < 50000 ||
+                        isAnimatingTurn ||
+                        Boolean(currentPlayer.isDisconnected)
+                      }
                       onClick={onPayJailFine}
                       className="cartoon-btn py-[0.95cqh] px-[1.2cqw] rounded-[1.1cqw] bg-amber-400 hover:bg-amber-500 disabled:bg-slate-200 disabled:text-slate-400 text-[#2B2118] font-extrabold inline-flex items-center gap-[0.4cqw] cursor-pointer whitespace-nowrap"
                       style={{ fontSize: '1.05cqw' }}
@@ -865,7 +881,11 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                     </button>
                     <button
                       type="button"
-                      disabled={isAnimatingTurn}
+                      disabled={
+                        isAnimatingTurn ||
+                        isRolling ||
+                        Boolean(currentPlayer.isDisconnected)
+                      }
                       onClick={onRollDice}
                       className="cartoon-btn py-[0.95cqh] px-[1.5cqw] rounded-[1.1cqw] bg-orange-500 hover:bg-orange-600 disabled:bg-slate-300 text-white font-display font-bold inline-flex items-center gap-[0.45cqw] cursor-pointer whitespace-nowrap"
                       style={{ fontSize: '1.12cqw' }}
@@ -874,10 +894,15 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                       <span>Coba Kembar</span>
                     </button>
                   </div>
-                ) : canRoll ? (
+                ) : canRoll && !isRolling ? (
                   <button
                     type="button"
-                    disabled={isAnimatingTurn || Boolean(placingTrapType)}
+                    disabled={
+                      isAnimatingTurn ||
+                      Boolean(placingTrapType) ||
+                      Boolean(currentPlayer.isDisconnected) ||
+                      (isOnlineMode && localPlayerId !== currentPlayer.id)
+                    }
                     onClick={onRollDice}
                     className="cartoon-btn py-[1cqh] px-[2cqw] rounded-[1.1cqw] bg-orange-500 hover:bg-orange-600 disabled:bg-slate-300 disabled:text-slate-500 text-white font-display font-bold inline-flex items-center gap-[0.55cqw] cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
                     style={{ fontSize: '1.25cqw' }}
@@ -892,7 +917,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                     className="px-[1.2cqw] py-[0.95cqh] rounded-[1.1cqw] bg-white/92 border-[0.15cqw] border-[#2B2118] font-bold text-[#6B5847] whitespace-nowrap"
                     style={{ fontSize: '1cqw' }}
                   >
-                    Menyelesaikan langkah...
+                    {isRolling ? 'Mengocok dadu...' : 'Menyelesaikan langkah...'}
                   </div>
                 )}
               </>
@@ -924,18 +949,31 @@ export const GameBoard: React.FC<GameBoardProps> = ({
           const charMeta =
             CHARACTER_LIST.find((c) => c.id === player.character) || CHARACTER_LIST[0];
           const offset = getPawnOffsetFactor(player);
-          const isCurrent = player.id === currentPlayerId;
+          const isDisconnected = Boolean(player.isDisconnected);
+          const isCurrent = player.id === currentPlayerId && !isDisconnected;
           const playerDeltas = floatingDeltas.filter((d) => d.playerId === player.id);
           const reaction = hitReactions[player.id];
           const isOpponent =
-            throwerId !== null && player.id !== throwerId && !placingTrapType;
+            throwerId !== null &&
+            player.id !== throwerId &&
+            !placingTrapType &&
+            !isDisconnected;
           const isThrowPopupOpen = throwPopupPlayerId === player.id;
 
           const rect = getTileRect(tile);
-          const centerXPx =
+          let centerXPx =
             ((rect.leftPct + rect.widthPct / 2) / 100 + offset.dx) * boardSize.width;
-          const centerYPx =
+          let centerYPx =
             ((rect.topPct + rect.heightPct / 2) / 100 + offset.dy) * boardSize.height;
+
+          if (isDisconnected) {
+            const dcIdx = disconnectedPlayers.findIndex((p) => p.id === player.id);
+            const dcCount = disconnectedPlayers.length;
+            const spreadPct =
+              dcCount > 1 ? (dcIdx - (dcCount - 1) / 2) * 7.5 : 0;
+            centerXPx = ((50 + spreadPct) / 100) * boardSize.width;
+            centerYPx = (43 / 100) * boardSize.height;
+          }
 
           return (
             <div
@@ -947,7 +985,13 @@ export const GameBoard: React.FC<GameBoardProps> = ({
               style={{
                 width: '7.6%',
                 aspectRatio: '1 / 1',
-                zIndex: isThrowPopupOpen ? 42 : isCurrent ? 34 : 30,
+                zIndex: isThrowPopupOpen
+                  ? 42
+                  : isDisconnected
+                  ? 26
+                  : isCurrent
+                  ? 34
+                  : 30,
                 transform: `translate3d(${centerXPx}px, ${centerYPx}px, 0) translate(-50%, -56%)`,
                 transition: 'transform 450ms cubic-bezier(0.22, 1, 0.36, 1)',
               }}
@@ -970,7 +1014,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
               ))}
 
               {/* Centered Total Dice Steps Pop-Up Over Active Pawn */}
-              {diceStepPopup && diceStepPopup.playerId === player.id && (
+              {diceStepPopup && diceStepPopup.playerId === player.id && !isDisconnected && (
                 <div
                   className="pointer-events-none absolute z-[49]"
                   style={{
@@ -1047,28 +1091,49 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 <div
                   className={`relative w-full h-full flex items-center justify-center transition-transform duration-200 ${
                     isCurrent ? 'scale-110' : ''
-                  } ${player.isWalking ? 'animate-pawn-hop' : ''} ${
-                    reaction ? 'animate-pawn-hit' : ''
+                  } ${player.isWalking && !isDisconnected ? 'animate-pawn-hop' : ''} ${
+                    reaction && !isDisconnected ? 'animate-pawn-hit' : ''
                   }`}
                 >
-                  <span
-                    className="absolute bottom-[1%] left-1/2 -translate-x-1/2 w-[68%] h-[21%] rounded-full border-[0.14cqw] border-[#2B2118]"
-                    style={{
-                      backgroundColor: player.color,
-                      boxShadow: isCurrent
-                        ? '0 0 0 0.2cqw #FACC15, 0 0.3cqh 0.45cqh rgba(0,0,0,0.4)'
-                        : '0 0.2cqh 0.35cqh rgba(0,0,0,0.32)',
-                    }}
-                  />
+                  <div
+                    className={`relative w-full h-full flex items-center justify-center ${
+                      isDisconnected ? 'grayscale' : ''
+                    }`}
+                    style={isDisconnected ? { opacity: 0.75 } : undefined}
+                  >
+                    <span
+                      className="absolute bottom-[1%] left-1/2 -translate-x-1/2 w-[68%] h-[21%] rounded-full border-[0.14cqw] border-[#2B2118]"
+                      style={{
+                        backgroundColor: player.color,
+                        boxShadow: isCurrent
+                          ? '0 0 0 0.2cqw #FACC15, 0 0.3cqh 0.45cqh rgba(0,0,0,0.4)'
+                          : '0 0.2cqh 0.35cqh rgba(0,0,0,0.32)',
+                      }}
+                    />
 
-                  <PaperCutout
-                    src={charMeta.spriteUrl}
-                    alt={player.name}
-                    className="w-full h-full"
-                    fallbackLabel={player.name}
-                  />
+                    <PaperCutout
+                      src={charMeta.spriteUrl}
+                      alt={player.name}
+                      className="w-full h-full"
+                      fallbackLabel={player.name}
+                    />
+                  </div>
 
-                  {player.inJail && (
+                  {isDisconnected && (
+                    <div
+                      className="pointer-events-none absolute z-20 px-[0.55cqw] py-[0.18cqh] rounded-[0.4cqw] bg-[#7F1D1D] text-white font-display font-extrabold tracking-wider uppercase border-[0.14cqw] border-white shadow-[0_0.25cqh_0.5cqh_rgba(0,0,0,0.65)] whitespace-nowrap"
+                      style={{
+                        top: '50%',
+                        left: '50%',
+                        transform: 'translate(-50%, -50%)',
+                        fontSize: 'clamp(8px, 0.88cqw, 13px)',
+                      }}
+                    >
+                      KELUAR
+                    </div>
+                  )}
+
+                  {!isDisconnected && player.inJail && (
                     <span
                       className="absolute -bottom-[0.5cqh] -right-[0.3cqw] bg-slate-800 text-white font-bold px-[0.35cqw] rounded-[0.3cqw] border border-white z-10"
                       style={{ fontSize: '0.68cqw' }}
@@ -1076,7 +1141,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                       Cuci
                     </span>
                   )}
-                  {player.skipTurns > 0 && !player.inJail && (
+                  {!isDisconnected && player.skipTurns > 0 && !player.inJail && (
                     <span
                       className="absolute -bottom-[0.5cqh] -right-[0.3cqw] bg-amber-500 text-[#2B2118] font-bold px-[0.35cqw] rounded-[0.3cqw] border border-[#2B2118] z-10"
                       style={{ fontSize: '0.68cqw' }}
