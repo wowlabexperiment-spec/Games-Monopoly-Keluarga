@@ -44,6 +44,33 @@
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.65);
 }
 
+/* Portrait orientation fallback overlay */
+.portrait-lock-overlay {
+  display: none;
+}
+
+@media (orientation: portrait) {
+  .portrait-lock-overlay {
+    display: flex;
+  }
+}
+
+@keyframes rotate-phone-landscape {
+  0%, 15% {
+    transform: rotate(0deg);
+  }
+  50%, 75% {
+    transform: rotate(-90deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+.animate-rotate-phone {
+  animation: rotate-phone-landscape 2.2s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+
 /* Lightweight single-pass soft shadow for pre-baked Paper Cut-Out PNGs */
 .paper-cutout-shadow {
   filter: drop-shadow(0 0.45cqh 0.45cqh rgba(43, 33, 24, 0.36));

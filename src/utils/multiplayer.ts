@@ -117,12 +117,18 @@ export type PeerPacket =
   | { type: 'STATE_SYNC'; state: SyncedGameState }
   | { type: 'GAME_EVENT'; event: SyncedGameEvent }
   | { type: 'CLIENT_ACTION'; playerId: number; payload: ClientActionPayload }
-  | { type: 'RETURN_LOBBY' };
+  | { type: 'RETURN_LOBBY' }
+  | { type: 'PING'; ts: number }
+  | { type: 'PONG'; ts: number };
 
-const PEER_PREFIX = 'mkdk-v1-';
+const PEER_PREFIX = 'monopoli-keluarga-';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-export function generateRoomCode(length = 5): string {
+export function normalizeRoomCode(raw: string): string {
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+export function generateRoomCode(length = 4): string {
   let out = '';
   for (let i = 0; i < length; i++) {
     out += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
@@ -137,6 +143,8 @@ export function createPeerInstance(peerId?: string): Peer {
       iceServers: [
         { urls: 'stun:stun.l.google.com:19302' },
         { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' },
+        { urls: 'stun:global.stun.twilio.com:3478' },
       ],
     },
   };
@@ -144,7 +152,7 @@ export function createPeerInstance(peerId?: string): Peer {
 }
 
 export function getHostPeerId(roomCode: string): string {
-  return `${PEER_PREFIX}${roomCode.trim().toUpperCase()}`;
+  return `${PEER_PREFIX}${normalizeRoomCode(roomCode)}`;
 }
 
 export function safeSend(conn: DataConnection, packet: PeerPacket): void {

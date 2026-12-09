@@ -1,8 +1,21 @@
-import { ALL_PRELOAD_IMAGES } from '../data/gameData';
+import { ALL_PRELOAD_IMAGES, ASSETS } from '../data/gameData';
 
 // Memory cache mapping original GitHub asset URL -> pre-decoded / Paper-Cut-Out Blob URL
 const resolvedUrlMap = new Map<string, string>();
 const inFlightMap = new Map<string, Promise<string>>();
+
+const CHARACTER_URLS = new Set<string>(Object.values(ASSETS.CHARACTERS));
+const UNIFORM_CHAR_CANVAS_SIZE = 280;
+const UNIFORM_CHAR_BORDER_PX = 13;
+
+interface ExtractedSpriteFrame {
+  url: string;
+  cropCanvas: HTMLCanvasElement;
+  minX: number;
+  minY: number;
+  trimW: number;
+  trimH: number;
+}
 
 export function getResolvedAssetUrl(originalUrl: string): string {
   return resolvedUrlMap.get(originalUrl) || originalUrl;
@@ -59,12 +72,13 @@ function canvasToBlobUrl(canvas: HTMLCanvasElement): Promise<string> {
 }
 
 /**
- * Crops ONLY Frame 1 (leftmost 25% of a 4-frame horizontal sprite sheet),
+ * Extracts ONLY Frame 1 (leftmost 25% of a 4-frame horizontal sprite sheet),
  * strips the outer white background via border flood-fill,
- * bakes a crisp physical Paper Cut-Out thick white outline onto an offscreen canvas,
- * and stores the resulting static image as a lightweight Blob URL.
+ * and auto-trims transparent padding around the silhouette.
  */
-async function buildPaperCutoutFromSpriteSheet(url: string): Promise<string> {
+async function extractTrimmedSpriteFrame(
+  url: string
+): Promise<ExtractedSpriteFrame | null> {
   let tempBlobUrl: string | null = null;
   try {
     let img: HTMLImageElement;
@@ -80,13 +94,13 @@ async function buildPaperCutoutFromSpriteSheet(url: string): Promise<string> {
 
     const naturalW = img.naturalWidth || img.width;
     const naturalH = img.naturalHeight || img.height;
-    if (!naturalW || !naturalH) return url;
+    if (!naturalW || !naturalH) return null;
 
     // 1. Extract ONLY Frame 1 (leftmost 25% of 4-frame sheet)
     const srcFrameW = Math.max(1, Math.floor(naturalW / 4));
     const srcFrameH = naturalH;
 
-    // Scale down oversized 4K frames to <= 320px for blazing fast mobile rendering & tiny RAM
+    // Scale down oversized frames to <= 320px for blazing fast mobile rendering & tiny RAM
     const maxDim = 320;
     const scale = Math.min(1, maxDim / Math.max(srcFrameW, srcFrameH));
     const frameW = Math.max(2, Math.round(srcFrameW * scale));
@@ -96,7 +110,7 @@ async function buildPaperCutoutFromSpriteSheet(url: string): Promise<string> {
     cropCanvas.width = frameW;
     cropCanvas.height = frameH;
     const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: true });
-    if (!cropCtx) return url;
+    if (!cropCtx) return null;
 
     cropCtx.drawImage(img, 0, 0, srcFrameW, srcFrameH, 0, 0, frameW, frameH);
 
@@ -169,14 +183,14 @@ async function buildPaperCutoutFromSpriteSheet(url: string): Promise<string> {
 
     cropCtx.putImageData(imageData, 0, 0);
 
-    // Tightly find non-transparent bounding box so the paper cut-out fills UI slots nicely
+    // 3. Auto-trim transparent padding tightly around the character/item silhouette
     let minX = frameW;
     let minY = frameH;
     let maxX = 0;
     let maxY = 0;
     for (let y = 0; y < frameH; y++) {
       for (let x = 0; x < frameW; x++) {
-        if (data[(y * frameW + x) * 4 + 3] > 16) {
+        if (data[(y * frameW + x) * 4 + 3] > 42) {
           if (x < minX) minX = x;
           if (x > maxX) maxX = x;
           if (y < minY) minY = y;
@@ -192,70 +206,162 @@ async function buildPaperCutoutFromSpriteSheet(url: string): Promise<string> {
       maxY = frameH - 1;
     }
 
-    const trimW = maxX - minX + 1;
-    const trimH = maxY - minY + 1;
-
-    // 3. Bake thick white Paper Cut-Out border directly into static PNG (zero runtime GPU filter cost!)
-    const borderPx = Math.max(5, Math.round(Math.max(trimW, trimH) * 0.048));
-    const finalW = trimW + borderPx * 2;
-    const finalH = trimH + borderPx * 2;
-
-    // Create solid pure-white silhouette of the trimmed frame
-    const silhouetteCanvas = document.createElement('canvas');
-    silhouetteCanvas.width = trimW;
-    silhouetteCanvas.height = trimH;
-    const silCtx = silhouetteCanvas.getContext('2d');
-    if (!silCtx) return await canvasToBlobUrl(cropCanvas);
-
-    silCtx.drawImage(cropCanvas, minX, minY, trimW, trimH, 0, 0, trimW, trimH);
-    silCtx.globalCompositeOperation = 'source-in';
-    silCtx.fillStyle = '#FFFFFF';
-    silCtx.fillRect(0, 0, trimW, trimH);
-
-    // Stamp white silhouette in a clean radial ring to form a smooth paper-cut border
-    const finalCanvas = document.createElement('canvas');
-    finalCanvas.width = finalW;
-    finalCanvas.height = finalH;
-    const finalCtx = finalCanvas.getContext('2d');
-    if (!finalCtx) return await canvasToBlobUrl(cropCanvas);
-
-    const outerSteps = 16;
-    for (let i = 0; i < outerSteps; i++) {
-      const angle = (i / outerSteps) * Math.PI * 2;
-      const ox = Math.cos(angle) * borderPx;
-      const oy = Math.sin(angle) * borderPx;
-      finalCtx.drawImage(silhouetteCanvas, borderPx + ox, borderPx + oy);
-    }
-    const innerSteps = 8;
-    const innerRadius = borderPx * 0.52;
-    for (let i = 0; i < innerSteps; i++) {
-      const angle = (i / innerSteps) * Math.PI * 2;
-      const ox = Math.cos(angle) * innerRadius;
-      const oy = Math.sin(angle) * innerRadius;
-      finalCtx.drawImage(silhouetteCanvas, borderPx + ox, borderPx + oy);
-    }
-
-    // Draw crisp foreground sprite centered over the white paper cut-out backing
-    finalCtx.drawImage(
+    return {
+      url,
       cropCanvas,
       minX,
       minY,
-      trimW,
-      trimH,
-      borderPx,
-      borderPx,
-      trimW,
-      trimH
-    );
-
-    return await canvasToBlobUrl(finalCanvas);
+      trimW: maxX - minX + 1,
+      trimH: maxY - minY + 1,
+    };
   } catch {
-    return url;
+    return null;
   } finally {
     if (tempBlobUrl) {
       URL.revokeObjectURL(tempBlobUrl);
     }
   }
+}
+
+function stampWhiteBorderAndForeground(
+  finalCtx: CanvasRenderingContext2D,
+  cropCanvas: HTMLCanvasElement,
+  minX: number,
+  minY: number,
+  trimW: number,
+  trimH: number,
+  destX: number,
+  destY: number,
+  destW: number,
+  destH: number,
+  borderPx: number
+): boolean {
+  const scaledSprite = document.createElement('canvas');
+  scaledSprite.width = destW;
+  scaledSprite.height = destH;
+  const spriteCtx = scaledSprite.getContext('2d');
+  if (!spriteCtx) return false;
+
+  spriteCtx.imageSmoothingEnabled = true;
+  spriteCtx.imageSmoothingQuality = 'high';
+  spriteCtx.drawImage(cropCanvas, minX, minY, trimW, trimH, 0, 0, destW, destH);
+
+  // Create solid pure-white silhouette of the scaled sprite
+  const silhouetteCanvas = document.createElement('canvas');
+  silhouetteCanvas.width = destW;
+  silhouetteCanvas.height = destH;
+  const silCtx = silhouetteCanvas.getContext('2d');
+  if (!silCtx) return false;
+
+  silCtx.drawImage(scaledSprite, 0, 0);
+  silCtx.globalCompositeOperation = 'source-in';
+  silCtx.fillStyle = '#FFFFFF';
+  silCtx.fillRect(0, 0, destW, destH);
+
+  const outerSteps = 16;
+  for (let i = 0; i < outerSteps; i++) {
+    const angle = (i / outerSteps) * Math.PI * 2;
+    const ox = Math.cos(angle) * borderPx;
+    const oy = Math.sin(angle) * borderPx;
+    finalCtx.drawImage(silhouetteCanvas, destX + ox, destY + oy);
+  }
+  const innerSteps = 8;
+  const innerRadius = borderPx * 0.52;
+  for (let i = 0; i < innerSteps; i++) {
+    const angle = (i / innerSteps) * Math.PI * 2;
+    const ox = Math.cos(angle) * innerRadius;
+    const oy = Math.sin(angle) * innerRadius;
+    finalCtx.drawImage(silhouetteCanvas, destX + ox, destY + oy);
+  }
+
+  finalCtx.imageSmoothingEnabled = true;
+  finalCtx.imageSmoothingQuality = 'high';
+  finalCtx.drawImage(scaledSprite, destX, destY);
+  return true;
+}
+
+/**
+ * Tight-fit Paper Cut-Out for standalone non-character items (traps).
+ */
+async function bakeTightPaperCutout(frame: ExtractedSpriteFrame): Promise<string> {
+  const { cropCanvas, minX, minY, trimW, trimH, url } = frame;
+  const borderPx = Math.max(5, Math.round(Math.max(trimW, trimH) * 0.048));
+  const finalCanvas = document.createElement('canvas');
+  finalCanvas.width = trimW + borderPx * 2;
+  finalCanvas.height = trimH + borderPx * 2;
+  const finalCtx = finalCanvas.getContext('2d');
+  if (!finalCtx) return url;
+
+  const ok = stampWhiteBorderAndForeground(
+    finalCtx,
+    cropCanvas,
+    minX,
+    minY,
+    trimW,
+    trimH,
+    borderPx,
+    borderPx,
+    trimW,
+    trimH,
+    borderPx
+  );
+  return ok ? await canvasToBlobUrl(finalCanvas) : url;
+}
+
+/**
+ * Uniform-scale Paper Cut-Out for all 4 family characters:
+ * Uses Ibu's standard upright height inside a fixed square canvas (280x280)
+ * so Bapak, Ibu, Kakak, and Adek have identical visual height & bottom baseline.
+ */
+async function bakeUniformCharacterCutout(
+  frame: ExtractedSpriteFrame,
+  standardTargetHeight: number
+): Promise<string> {
+  const { cropCanvas, minX, minY, trimW, trimH, url } = frame;
+  const canvasSize = UNIFORM_CHAR_CANVAS_SIZE;
+  const borderPx = UNIFORM_CHAR_BORDER_PX;
+  const innerMaxW = canvasSize - borderPx * 2;
+
+  const aspect = trimW / Math.max(1, trimH);
+  const drawH = standardTargetHeight;
+  const rawDrawW = Math.max(1, Math.round(drawH * aspect));
+  const drawW = Math.min(innerMaxW, rawDrawW);
+
+  const destX = Math.round((canvasSize - drawW) / 2);
+  const destY = canvasSize - borderPx - drawH;
+
+  const finalCanvas = document.createElement('canvas');
+  finalCanvas.width = canvasSize;
+  finalCanvas.height = canvasSize;
+  const finalCtx = finalCanvas.getContext('2d');
+  if (!finalCtx) return url;
+
+  const ok = stampWhiteBorderAndForeground(
+    finalCtx,
+    cropCanvas,
+    minX,
+    minY,
+    trimW,
+    trimH,
+    destX,
+    destY,
+    drawW,
+    drawH,
+    borderPx
+  );
+  return ok ? await canvasToBlobUrl(finalCanvas) : url;
+}
+
+async function buildPaperCutoutFromSpriteSheet(url: string): Promise<string> {
+  const extracted = await extractTrimmedSpriteFrame(url);
+  if (!extracted) return url;
+  if (CHARACTER_URLS.has(url)) {
+    const innerBox = UNIFORM_CHAR_CANVAS_SIZE - UNIFORM_CHAR_BORDER_PX * 2;
+    const aspect = extracted.trimW / Math.max(1, extracted.trimH);
+    const fitH = aspect > 1 ? Math.floor(innerBox / aspect) : innerBox;
+    return bakeUniformCharacterCutout(extracted, fitH);
+  }
+  return bakeTightPaperCutout(extracted);
 }
 
 async function preloadSingleAsset(item: {
@@ -315,16 +421,72 @@ export async function preloadAllGameAssets(
     currentLabel: ALL_PRELOAD_IMAGES[0]?.label || 'Memuat aset...',
   });
 
-  await Promise.all(
-    ALL_PRELOAD_IMAGES.map(async (item) => {
-      await preloadSingleAsset(item);
-      loaded += 1;
-      onProgress?.({
-        loaded,
-        total,
-        percent: Math.round((loaded / total) * 100),
-        currentLabel: item.label,
-      });
-    })
+  const charItems = ALL_PRELOAD_IMAGES.filter((item) =>
+    CHARACTER_URLS.has(item.url)
   );
+  const nonCharItems = ALL_PRELOAD_IMAGES.filter(
+    (item) => !CHARACTER_URLS.has(item.url)
+  );
+
+  // Process all 4 characters together so Bapak, Kakak, and Adek match Ibu's scale identically
+  const characterBatchPromise = (async () => {
+    const extractedList = await Promise.all(
+      charItems.map(async (item) => {
+        const extracted = await extractTrimmedSpriteFrame(item.url);
+        loaded += 1;
+        onProgress?.({
+          loaded: Math.min(loaded, total - 1),
+          total,
+          percent: Math.min(96, Math.round((loaded / total) * 100)),
+          currentLabel: item.label,
+        });
+        return { item, extracted };
+      })
+    );
+
+    const innerBox = UNIFORM_CHAR_CANVAS_SIZE - UNIFORM_CHAR_BORDER_PX * 2;
+    const validFrames = extractedList
+      .map((entry) => entry.extracted)
+      .filter((f): f is ExtractedSpriteFrame => f !== null);
+
+    // Ibu's upright scale is the baseline; cap only if any silhouette exceeds square width
+    const ibuFrame = validFrames.find((f) => f.url === ASSETS.CHARACTERS.ibu);
+    const ibuAspect = ibuFrame
+      ? ibuFrame.trimW / Math.max(1, ibuFrame.trimH)
+      : 1;
+    const maxCharAspect = validFrames.reduce(
+      (maxA, f) => Math.max(maxA, f.trimW / Math.max(1, f.trimH)),
+      Math.max(1, ibuAspect)
+    );
+    const standardTargetHeight = Math.floor(innerBox / Math.max(1, maxCharAspect));
+
+    await Promise.all(
+      extractedList.map(async ({ item, extracted }) => {
+        const finalUrl = extracted
+          ? await bakeUniformCharacterCutout(extracted, standardTargetHeight)
+          : item.url;
+        resolvedUrlMap.set(item.url, finalUrl);
+      })
+    );
+  })();
+
+  const nonCharPromises = nonCharItems.map(async (item) => {
+    await preloadSingleAsset(item);
+    loaded += 1;
+    onProgress?.({
+      loaded: Math.min(loaded, total - 1),
+      total,
+      percent: Math.min(96, Math.round((loaded / total) * 100)),
+      currentLabel: item.label,
+    });
+  });
+
+  await Promise.all([characterBatchPromise, ...nonCharPromises]);
+
+  onProgress?.({
+    loaded: total,
+    total,
+    percent: 100,
+    currentLabel: 'Semua aset siap dimainkan!',
+  });
 }

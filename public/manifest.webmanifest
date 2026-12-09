@@ -1,0 +1,10 @@
+{
+  "name": "MONOPOLI : DRAMA KELUARGA",
+  "short_name": "Monopoli Keluarga",
+  "description": "Game papan multiplayer keluarga bertema drama rumah tangga Indonesia dengan perangkap jalan kocak.",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#FFF8EB",
+  "theme_color": "#F97316"
+}

@@ -33,6 +33,7 @@ import {
   createPeerInstance,
   generateRoomCode,
   getHostPeerId,
+  normalizeRoomCode,
   OnlineLobbyMember,
   PeerPacket,
   safeSend,
@@ -51,6 +52,7 @@ import { CardModal } from './components/CardModal';
 import { VictoryModal } from './components/VictoryModal';
 import { THROW_PROPS, ThrowPropsOverlay } from './components/ThrowPropsLayer';
 import { GameMenuModal, GameMenuTab } from './components/GameMenuModal';
+import { Maximize2, Smartphone } from 'lucide-react';
 
 function shuffleArray<T>(items: T[]): T[] {
   const arr = [...items];
@@ -174,6 +176,9 @@ export default function App() {
   const clientConnRef = useRef<DataConnection | null>(null);
   const onlineStartingMoneyRef = useRef<number>(1000000);
   const onlineMembersRef = useRef<OnlineLobbyMember[]>([]);
+  const heartbeatIntervalRef = useRef<number | null>(null);
+  const joinTimeoutRef = useRef<number | null>(null);
+  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
 
   // Shuffled card decks
   const dramaDeckRef = useRef<CardDefinition[]>(shuffleArray(DRAMA_CARDS));
@@ -230,22 +235,68 @@ export default function App() {
     };
   }, []);
 
+  const lockLandscapeOrientation = useCallback(async () => {
+    try {
+      const orientation = window.screen?.orientation as
+        | (ScreenOrientation & { lock?: (orientation: string) => Promise<void> })
+        | undefined;
+      if (orientation?.lock) {
+        await orientation.lock('landscape');
+      }
+    } catch {
+      // Safari iOS / desktop / non-fullscreen browsers may reject orientation.lock
+    }
+  }, []);
+
   const enterFullscreen = useCallback(async () => {
     try {
-      if (getFullscreenElement()) return;
-      const el = document.documentElement as HTMLElement & {
-        webkitRequestFullscreen?: () => Promise<void> | void;
-      };
-      if (el.requestFullscreen) {
-        await el.requestFullscreen();
-      } else if (el.webkitRequestFullscreen) {
-        await el.webkitRequestFullscreen();
+      if (!getFullscreenElement()) {
+        const el = document.documentElement as HTMLElement & {
+          webkitRequestFullscreen?: () => Promise<void> | void;
+        };
+        if (el.requestFullscreen) {
+          await el.requestFullscreen();
+        } else if (el.webkitRequestFullscreen) {
+          await el.webkitRequestFullscreen();
+        }
       }
       setIsFullscreen(Boolean(getFullscreenElement()));
     } catch {
       // Browser may block fullscreen if gesture/iframe restricts it
     }
-  }, []);
+    await lockLandscapeOrientation();
+  }, [lockLandscapeOrientation]);
+
+  // Automatically request fullscreen & landscape lock on the player's first mobile touch/click
+  useEffect(() => {
+    if (!assetsLoaded || !isNonLaptop) return;
+    let triggered = false;
+    const handleFirstMobileInteraction = () => {
+      if (triggered) return;
+      triggered = true;
+      void enterFullscreen();
+    };
+    document.addEventListener('pointerdown', handleFirstMobileInteraction, {
+      once: true,
+      capture: true,
+      passive: true,
+    });
+    document.addEventListener('touchstart', handleFirstMobileInteraction, {
+      once: true,
+      capture: true,
+      passive: true,
+    });
+    document.addEventListener('click', handleFirstMobileInteraction, {
+      once: true,
+      capture: true,
+      passive: true,
+    });
+    return () => {
+      document.removeEventListener('pointerdown', handleFirstMobileInteraction, true);
+      document.removeEventListener('touchstart', handleFirstMobileInteraction, true);
+      document.removeEventListener('click', handleFirstMobileInteraction, true);
+    };
+  }, [assetsLoaded, isNonLaptop, enterFullscreen]);
 
   const toggleFullscreen = useCallback(async () => {
     try {
@@ -275,7 +326,71 @@ export default function App() {
     }
   }, []);
 
+  const releaseWakeLock = useCallback(async () => {
+    if (wakeLockRef.current) {
+      try {
+        await wakeLockRef.current.release();
+      } catch {
+        // ignore
+      }
+      wakeLockRef.current = null;
+    }
+  }, []);
+
+  const acquireWakeLock = useCallback(async () => {
+    if (typeof navigator === 'undefined') return;
+    try {
+      const nav = navigator as Navigator & {
+        wakeLock?: {
+          request: (type: 'screen') => Promise<{
+            release: () => Promise<void>;
+            addEventListener?: (type: string, listener: () => void) => void;
+          }>;
+        };
+      };
+      if (!nav.wakeLock || wakeLockRef.current) return;
+      const sentinel = await nav.wakeLock.request('screen');
+      wakeLockRef.current = sentinel;
+      sentinel.addEventListener?.('release', () => {
+        if (wakeLockRef.current === sentinel) {
+          wakeLockRef.current = null;
+        }
+      });
+    } catch {
+      // Browser/battery-saver/iframe may disallow Wake Lock
+    }
+  }, []);
+
+  // Keep Host mobile screen awake while waiting for guests or hosting an online room
+  useEffect(() => {
+    if (onlineState.role !== 'host') {
+      void releaseWakeLock();
+      return;
+    }
+
+    void acquireWakeLock();
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && onlineStateRef.current.role === 'host') {
+        void acquireWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      void releaseWakeLock();
+    };
+  }, [acquireWakeLock, onlineState.role, releaseWakeLock]);
+
   const cleanupPeer = useCallback(() => {
+    if (heartbeatIntervalRef.current !== null) {
+      window.clearInterval(heartbeatIntervalRef.current);
+      heartbeatIntervalRef.current = null;
+    }
+    if (joinTimeoutRef.current !== null) {
+      window.clearTimeout(joinTimeoutRef.current);
+      joinTimeoutRef.current = null;
+    }
+
     hostConnectionsRef.current.forEach((conn) => {
       try {
         conn.close();
@@ -305,7 +420,8 @@ export default function App() {
 
     onlineMembersRef.current = [];
     setOnlineState(INITIAL_ONLINE_STATE);
-  }, []);
+    void releaseWakeLock();
+  }, [releaseWakeLock]);
 
   useEffect(() => {
     return () => {
@@ -1716,43 +1832,86 @@ export default function App() {
       }
       cleanupPeer();
       onlineStartingMoneyRef.current = startingMoney;
-      setOnlineState({
-        role: null,
-        roomCode: '',
-        status: 'connecting',
-        members: [],
-        localPlayerId: null,
-      });
 
       const attemptCreate = (triesLeft: number) => {
-        const roomCode = generateRoomCode(5);
-        const peer = createPeerInstance(getHostPeerId(roomCode));
+        const roomCode = generateRoomCode(4);
+        const hostPeerId = getHostPeerId(roomCode);
+        const initialHostMember: OnlineLobbyMember = {
+          peerId: hostPeerId,
+          playerId: 1,
+          name: hostProfile.name,
+          character: hostProfile.character,
+          color: hostProfile.color,
+          colorName: hostProfile.colorName,
+          isHost: true,
+        };
+        onlineMembersRef.current = [initialHostMember];
+        setOnlineState({
+          role: 'host',
+          roomCode,
+          status: 'connecting',
+          members: [initialHostMember],
+          localPlayerId: 1,
+        });
+
+        const peer = createPeerInstance(hostPeerId);
         peerRef.current = peer;
 
         peer.on('open', (id) => {
-          const hostMember: OnlineLobbyMember = {
-            peerId: id,
-            playerId: 1,
-            name: hostProfile.name,
-            character: hostProfile.character,
-            color: hostProfile.color,
-            colorName: hostProfile.colorName,
-            isHost: true,
-          };
-          onlineMembersRef.current = [hostMember];
-          setOnlineState({
+          if (peerRef.current !== peer) return;
+          if (onlineMembersRef.current.length === 0) {
+            onlineMembersRef.current = [{ ...initialHostMember, peerId: id }];
+          } else {
+            onlineMembersRef.current = onlineMembersRef.current.map((m) =>
+              m.isHost ? { ...m, peerId: id } : m
+            );
+          }
+
+          setOnlineState((prev) => ({
+            ...prev,
             role: 'host',
             roomCode,
             status: 'waiting',
-            members: [hostMember],
+            members: [...onlineMembersRef.current],
             localPlayerId: 1,
-          });
+          }));
+
+          // Lightweight 5s heartbeat ping between Host & connected guests
+          if (heartbeatIntervalRef.current !== null) {
+            window.clearInterval(heartbeatIntervalRef.current);
+          }
+          heartbeatIntervalRef.current = window.setInterval(() => {
+            const ts = Date.now();
+            hostConnectionsRef.current.forEach((conn) => {
+              safeSend(conn, { type: 'PING', ts });
+            });
+          }, 5000);
+        });
+
+        peer.on('disconnected', () => {
+          if (peerRef.current !== peer || peer.destroyed) return;
+          setOnlineState((prev) =>
+            prev.role === 'host' ? { ...prev, status: 'connecting' } : prev
+          );
+          try {
+            peer.reconnect();
+          } catch {
+            // ignore
+          }
         });
 
         peer.on('connection', (conn) => {
           conn.on('data', (raw) => {
             const packet = raw as PeerPacket;
             if (!packet || typeof packet !== 'object') return;
+
+            if (packet.type === 'PING') {
+              safeSend(conn, { type: 'PONG', ts: packet.ts });
+              return;
+            }
+            if (packet.type === 'PONG') {
+              return;
+            }
 
             if (packet.type === 'JOIN_REQUEST') {
               if (phaseRef.current !== 'LOBBY') {
@@ -1845,6 +2004,7 @@ export default function App() {
             attemptCreate(triesLeft - 1);
             return;
           }
+          cleanupPeer();
           setOnlineState({
             role: null,
             roomCode: '',
@@ -1859,7 +2019,7 @@ export default function App() {
 
       attemptCreate(3);
     },
-    [addLog, broadcastLobbyMembers, cleanupPeer]
+    [addLog, broadcastLobbyMembers, cleanupPeer, enterFullscreen]
   );
 
   const handleJoinOnlineRoom = useCallback(
@@ -1868,7 +2028,19 @@ export default function App() {
         void enterFullscreen();
       }
       cleanupPeer();
-      const code = roomCodeInput.trim().toUpperCase();
+      const code = normalizeRoomCode(roomCodeInput);
+      if (code.length < 4) {
+        setOnlineState({
+          role: null,
+          roomCode: '',
+          status: 'error',
+          errorMsg: 'Kode room harus terdiri dari 4 huruf/angka.',
+          members: [],
+          localPlayerId: null,
+        });
+        return;
+      }
+
       setOnlineState({
         role: null,
         roomCode: code,
@@ -1880,11 +2052,21 @@ export default function App() {
       const peer = createPeerInstance();
       peerRef.current = peer;
 
+      peer.on('disconnected', () => {
+        if (peerRef.current !== peer || peer.destroyed) return;
+        try {
+          peer.reconnect();
+        } catch {
+          // ignore
+        }
+      });
+
       peer.on('open', () => {
+        if (peerRef.current !== peer) return;
         const conn = peer.connect(getHostPeerId(code), { reliable: true });
         clientConnRef.current = conn;
 
-        const timeoutTimer = window.setTimeout(() => {
+        joinTimeoutRef.current = window.setTimeout(() => {
           if (!conn.open) {
             cleanupPeer();
             setOnlineState({
@@ -1896,10 +2078,13 @@ export default function App() {
               localPlayerId: null,
             });
           }
-        }, 9000);
+        }, 14000);
 
         conn.on('open', () => {
-          window.clearTimeout(timeoutTimer);
+          if (joinTimeoutRef.current !== null) {
+            window.clearTimeout(joinTimeoutRef.current);
+            joinTimeoutRef.current = null;
+          }
           safeSend(conn, {
             type: 'JOIN_REQUEST',
             name: profile.name,
@@ -1907,11 +2092,28 @@ export default function App() {
             color: profile.color,
             colorName: profile.colorName,
           });
+
+          if (heartbeatIntervalRef.current !== null) {
+            window.clearInterval(heartbeatIntervalRef.current);
+          }
+          heartbeatIntervalRef.current = window.setInterval(() => {
+            if (conn.open) {
+              safeSend(conn, { type: 'PING', ts: Date.now() });
+            }
+          }, 5000);
         });
 
         conn.on('data', (raw) => {
           const packet = raw as PeerPacket;
           if (!packet || typeof packet !== 'object') return;
+
+          if (packet.type === 'PING') {
+            safeSend(conn, { type: 'PONG', ts: packet.ts });
+            return;
+          }
+          if (packet.type === 'PONG') {
+            return;
+          }
 
           if (packet.type === 'JOIN_ACCEPTED') {
             setOnlineState((prev) => ({
@@ -1922,7 +2124,6 @@ export default function App() {
               localPlayerId: packet.assignedPlayerId,
             }));
           } else if (packet.type === 'JOIN_REJECTED') {
-            window.clearTimeout(timeoutTimer);
             cleanupPeer();
             setOnlineState({
               role: null,
@@ -2028,13 +2229,20 @@ export default function App() {
           role: null,
           roomCode: '',
           status: 'error',
-          errorMsg: `Gagal terhubung ke Room "${code}". Periksa kode room & internet.`,
+          errorMsg: `Room "${code}" tidak ditemukan atau Host belum siap.`,
           members: [],
           localPlayerId: null,
         });
       });
     },
-    [animateThrowPropVisual, cleanupPeer, playLocalSfx, spawnFloatingDelta]
+    [
+      animateThrowPropVisual,
+      cleanupPeer,
+      enterFullscreen,
+      playLocalSfx,
+      scheduleTimeout,
+      spawnFloatingDelta,
+    ]
   );
 
   const handleUpdateOnlineProfile = useCallback((profile: PlayerSetupConfig) => {
@@ -2273,6 +2481,33 @@ export default function App() {
 
   return (
     <div className="viewport-letterbox">
+      {/* Portrait Orientation Fallback Overlay (iOS Safari / unlocked mobile viewports) */}
+      <div
+        className="portrait-lock-overlay fixed inset-0 z-[100] bg-[#1D140E]/98 text-[#FFF8EB] flex-col items-center justify-center p-6 text-center select-none"
+        role="alert"
+        aria-live="polite"
+      >
+        <div className="w-24 h-24 rounded-3xl bg-amber-400/15 border-2 border-amber-400/50 flex items-center justify-center mb-5 shadow-lg">
+          <Smartphone className="w-12 h-12 text-amber-400 animate-rotate-phone" />
+        </div>
+        <h2 className="font-display text-xl sm:text-2xl font-bold text-white mb-2 max-w-xs leading-snug">
+          Putar HP ke Posisi Mendatar (Landscape) untuk Bermain
+        </h2>
+        <p className="text-sm text-amber-200/85 max-w-xs mb-6 leading-relaxed">
+          Papan Monopoli Drama Keluarga dirancang optimal dalam tampilan layar mendatar 16:9.
+        </p>
+        {supportsFullscreen && (
+          <button
+            type="button"
+            onClick={() => void enterFullscreen()}
+            className="cartoon-btn px-5 py-3 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-display font-bold text-sm inline-flex items-center gap-2 cursor-pointer"
+          >
+            <Maximize2 className="w-4 h-4" />
+            <span>Masuk Layar Penuh Mendatar</span>
+          </button>
+        )}
+      </div>
+
       <div ref={stageRef} className="stage-16-9 select-none">
         {!assetsLoaded ? (
           <PreloaderScreen

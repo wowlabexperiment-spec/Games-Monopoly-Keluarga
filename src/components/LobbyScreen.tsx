@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { CHARACTER_LIST } from '../data/gameData';
 import { CharacterId } from '../types/game';
 import { formatRupiah } from '../utils/format';
-import { OnlineLobbyMember, PlayMode } from '../utils/multiplayer';
+import { normalizeRoomCode, OnlineLobbyMember, PlayMode } from '../utils/multiplayer';
 import { soundEngine } from '../utils/sound';
 import { PaperCutout } from './PaperCutout';
 import {
@@ -12,7 +12,7 @@ import {
   ShieldAlert,
   Wifi,
   Smartphone,
-  Copy,
+  Link2,
   Check,
   LogIn,
   PlusCircle,
@@ -71,6 +71,16 @@ const STARTING_MONEY_OPTIONS = [
   { value: 1500000 },
 ];
 
+function getInitialRoomCodeFromUrl(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const param = new URLSearchParams(window.location.search).get('room');
+    return param ? normalizeRoomCode(param).slice(0, 4) : '';
+  } catch {
+    return '';
+  }
+}
+
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onlineState,
   onStartLocalGame,
@@ -84,14 +94,19 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   supportsFullscreen = false,
   onEnterFullscreen,
 }) => {
-  const [playMode, setPlayMode] = useState<PlayMode>('local');
+  const initialRoomFromUrl = getInitialRoomCodeFromUrl();
+  const [playMode, setPlayMode] = useState<PlayMode>(
+    initialRoomFromUrl ? 'online' : 'local'
+  );
   const [playerCount, setPlayerCount] = useState<number>(4);
   const [setups, setSetups] = useState<PlayerSetupConfig[]>(DEFAULT_SETUPS);
   const [startingMoney, setStartingMoney] = useState<number>(1000000);
 
-  // Online form state
-  const [onlineAction, setOnlineAction] = useState<'host' | 'join'>('host');
-  const [joinCode, setJoinCode] = useState<string>('');
+  // Online form state (auto-switches to Gabung Room & pre-fills code when opened via ?room=KODE)
+  const [onlineAction, setOnlineAction] = useState<'host' | 'join'>(
+    initialRoomFromUrl ? 'join' : 'host'
+  );
+  const [joinCode, setJoinCode] = useState<string>(initialRoomFromUrl);
   const [onlineProfile, setOnlineProfile] = useState<PlayerSetupConfig>({
     name: CHARACTER_LIST[0].defaultName,
     character: CHARACTER_LIST[0].id,
@@ -162,14 +177,41 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     onStartLocalGame(activeSetups, startingMoney);
   };
 
-  const handleCopyCode = async () => {
-    if (!onlineState.roomCode) return;
+  const handleCopyInviteLink = async () => {
+    if (!onlineState.roomCode || typeof window === 'undefined') return;
+    const inviteUrl = new URL(window.location.href);
+    inviteUrl.searchParams.set('room', onlineState.roomCode);
+    const shareText = inviteUrl.toString();
+
+    let ok = false;
     try {
-      await navigator.clipboard.writeText(onlineState.roomCode);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareText);
+        ok = true;
+      }
     } catch {
-      // Fallback ignored if clipboard blocked
+      ok = false;
+    }
+
+    if (!ok) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = shareText;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
     }
   };
 
@@ -664,7 +706,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         className="p-[1cqw] rounded-[0.9cqw] bg-sky-50 border border-sky-200 text-sky-950 leading-relaxed"
                         style={{ fontSize: 'clamp(8px, 1.05cqw, 13px)' }}
                       >
-                        Koneksi menggunakan <strong>PeerJS WebRTC Peer-to-Peer</strong> tanpa server tambahan. Buat room lalu bagikan <strong>Kode Room 5 karakter</strong> ke HP keluarga lain!
+                        Koneksi menggunakan <strong>PeerJS WebRTC Peer-to-Peer</strong> tanpa server tambahan. Buat room lalu bagikan <strong>Kode Room 4 karakter</strong> ke HP keluarga lain!
                       </div>
 
                       <button
@@ -708,19 +750,19 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                           className="block font-bold text-[#5C4B3B] mb-[0.5cqh]"
                           style={{ fontSize: 'clamp(8px, 1cqw, 13px)' }}
                         >
-                          Masukkan Kode Room (5 Karakter)
+                          Masukkan Kode Room (4 Karakter)
                         </label>
                         <input
                           id="join-room-code"
                           type="text"
-                          maxLength={5}
+                          maxLength={4}
                           value={joinCode}
                           onChange={(e) =>
                             setJoinCode(
                               e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')
                             )
                           }
-                          placeholder="Contoh: K9M4P"
+                          placeholder="Contoh: K9M4"
                           className="w-full px-[1.2cqw] py-[1cqh] rounded-[0.9cqw] border-[1.5px] border-[#2B2118] bg-[#FFFDF9] font-display font-bold tracking-[0.25em] text-center uppercase text-[#2B2118] focus:outline-none focus:ring-2 focus:ring-emerald-400"
                           style={{ fontSize: 'clamp(12px, 1.7cqw, 22px)' }}
                         />
@@ -729,7 +771,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       <button
                         type="button"
                         disabled={
-                          joinCode.trim().length < 5 ||
+                          joinCode.trim().length < 4 ||
                           onlineState.status === 'connecting'
                         }
                         onClick={() => {
@@ -764,6 +806,37 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               ) : (
                 /* Active Waiting Room */
                 <div className="space-y-[1.2cqh]">
+                  {/* Real-time Host Connection Status Pill */}
+                  {onlineState.role === 'host' && (
+                    <div
+                      className={`px-[1.1cqw] py-[0.65cqh] rounded-[0.8cqw] border-[1.5px] flex items-center justify-between gap-[0.8cqw] font-bold ${
+                        onlineState.status === 'connecting'
+                          ? 'bg-amber-50 border-amber-400 text-amber-900'
+                          : 'bg-emerald-50 border-emerald-500 text-emerald-900'
+                      }`}
+                      style={{ fontSize: 'clamp(8px, 1.02cqw, 13px)' }}
+                    >
+                      <span className="inline-flex items-center gap-[0.5cqw]">
+                        {onlineState.status === 'connecting' ? (
+                          <Loader2 className="w-[1.15cqw] h-[1.15cqw] animate-spin text-amber-600 shrink-0" />
+                        ) : (
+                          <span className="w-[0.75cqw] h-[0.75cqw] min-w-[7px] min-h-[7px] rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                        )}
+                        <span>
+                          {onlineState.status === 'connecting'
+                            ? 'Menyiapkan Room...'
+                            : 'Room Siap! Bagikan Kode'}
+                        </span>
+                      </span>
+                      <span
+                        className="text-[#6B5847] font-semibold truncate"
+                        style={{ fontSize: 'clamp(7px, 0.9cqw, 11px)' }}
+                      >
+                        Layar dijaga tetap aktif
+                      </span>
+                    </div>
+                  )}
+
                   <div className="flex items-center justify-between gap-[1cqw] bg-[#FFF4E0] border-[1.5px] border-[#2B2118] rounded-[1cqw] px-[1.4cqw] py-[1cqh]">
                     <div>
                       <div
@@ -781,19 +854,20 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     </div>
                     <button
                       type="button"
-                      onClick={handleCopyCode}
-                      className="cartoon-btn px-[1.1cqw] py-[0.7cqh] rounded-[0.8cqw] bg-white hover:bg-amber-50 font-extrabold inline-flex items-center gap-[0.4cqw] cursor-pointer"
+                      disabled={onlineState.status === 'connecting'}
+                      onClick={handleCopyInviteLink}
+                      className="cartoon-btn px-[1.1cqw] py-[0.7cqh] rounded-[0.8cqw] bg-white hover:bg-amber-50 disabled:opacity-50 font-extrabold inline-flex items-center gap-[0.4cqw] cursor-pointer whitespace-nowrap"
                       style={{ fontSize: 'clamp(8px, 1.05cqw, 13px)' }}
                     >
                       {copied ? (
                         <>
                           <Check className="w-[1.2cqw] h-[1.2cqw] text-emerald-600" />
-                          <span>Tersalin!</span>
+                          <span>Link Tersalin!</span>
                         </>
                       ) : (
                         <>
-                          <Copy className="w-[1.2cqw] h-[1.2cqw] text-sky-700" />
-                          <span>Salin Kode</span>
+                          <Link2 className="w-[1.2cqw] h-[1.2cqw] text-sky-700" />
+                          <span>Salin Kode / Link</span>
                         </>
                       )}
                     </button>
@@ -862,7 +936,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     {onlineState.role === 'host' ? (
                       <button
                         type="button"
-                        disabled={onlineState.members.length < 2}
+                        disabled={
+                          onlineState.status === 'connecting' ||
+                          onlineState.members.length < 2
+                        }
                         onClick={() => {
                           void soundEngine.unlockAndConfirm();
                           onStartOnlineGame();
@@ -872,7 +949,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       >
                         <Play className="w-[1.3cqw] h-[1.3cqw] fill-current" />
                         <span>
-                          {onlineState.members.length < 2
+                          {onlineState.status === 'connecting'
+                            ? 'Menyiapkan Room...'
+                            : onlineState.members.length < 2
                             ? 'Menunggu Minimal 2 Pemain...'
                             : `Mulai Game (${onlineState.members.length} Pemain)!`}
                         </span>

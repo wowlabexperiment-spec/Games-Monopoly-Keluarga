@@ -42,7 +42,7 @@ export const PaperCutout: React.FC<PaperCutoutProps> = ({
       referrerPolicy="no-referrer"
       draggable={false}
       onError={() => setFailed(true)}
-      className={`block object-contain select-none pointer-events-none ${
+      className={`block aspect-square object-contain select-none pointer-events-none ${
         withShadow ? 'paper-cutout-shadow' : ''
       } ${className}`}
     />
