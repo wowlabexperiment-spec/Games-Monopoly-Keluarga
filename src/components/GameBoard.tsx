@@ -734,7 +734,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
         {/* BOTTOM-CENTER Courtyard: [💣 Perangkap] — [🎲 Kocok Dadu] — [☰ Menu] */}
         <div
           className="absolute z-25 left-1/2 -translate-x-1/2 flex items-center justify-center pointer-events-none"
-          style={{ bottom: '19.4%', maxWidth: '76%' }}
+          style={{ bottom: '21.8%', maxWidth: '76%' }}
         >
           <div className="pointer-events-auto relative flex items-center justify-center gap-[0.7cqw]">
             {/* LEFT BUTTON: Always-Active Perangkap (Anytime when stock > 0) */}
