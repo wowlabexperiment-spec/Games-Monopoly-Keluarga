@@ -59,7 +59,7 @@ export interface CharacterMeta {
 export const CHARACTER_LIST: CharacterMeta[] = [
   {
     id: 'bapak',
-    defaultName: 'Bapak',
+    defaultName: 'Ayah',
     tagline: 'Tim Sarung & Kopi Pagi',
     spriteUrl: ASSETS.CHARACTERS.bapak,
     color: '#2563EB',

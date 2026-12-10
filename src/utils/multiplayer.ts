@@ -39,6 +39,7 @@ export interface DiscoveredRoomInfo {
   playerCount: number;
   maxPlayers: number;
   isPlaying: boolean;
+  takenCharacters: CharacterId[];
 }
 
 export interface SyncedGameState {

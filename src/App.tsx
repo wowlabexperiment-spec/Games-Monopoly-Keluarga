@@ -2270,6 +2270,9 @@ export default function App() {
                   playerCount: onlineMembersRef.current.length,
                   maxPlayers: 4,
                   isPlaying: phaseRef.current !== 'LOBBY',
+                  takenCharacters: onlineMembersRef.current.map(
+                    (m) => m.character
+                  ),
                 },
               });
               return;
@@ -2427,17 +2430,26 @@ export default function App() {
                 Math.max(0, ...onlineMembersRef.current.map((m) => m.playerId)) +
                 1;
 
-              // Auto-assign an available character if requested character is already taken
               const usedCharacters = new Set(
                 onlineMembersRef.current.map((m) => m.character)
               );
-              let chosenMeta =
-                CHARACTER_LIST.find((c) => c.id === reqPlayer?.character) ||
-                CHARACTER_LIST[0];
+              const chosenMeta = CHARACTER_LIST.find(
+                (c) => c.id === reqPlayer?.character
+              );
+              if (!chosenMeta) {
+                safeSend(conn, {
+                  type: 'JOIN_REJECTED',
+                  reason:
+                    'Karakter tidak valid. Silakan pilih Ayah, Ibu, Kakak, atau Adek.',
+                });
+                return;
+              }
               if (usedCharacters.has(chosenMeta.id)) {
-                chosenMeta =
-                  CHARACTER_LIST.find((c) => !usedCharacters.has(c.id)) ||
-                  chosenMeta;
+                safeSend(conn, {
+                  type: 'JOIN_REJECTED',
+                  reason: `Karakter ${chosenMeta.defaultName} sudah dipakai pemain lain di room ini. Pilih karakter lain yang tersedia.`,
+                });
+                return;
               }
 
               const cleanName =
